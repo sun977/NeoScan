@@ -113,9 +113,14 @@ func (t *TaskTranslator) ToCoreTask(ct *clientModel.Task) (*model.Task, error) {
 		coreTask.Type = model.TaskTypeSubdomain
 		coreTask.Params["mode"] = "brute"
 
+	// 目标代理服务探测扫描（proxyScan）：对目标发现/验证开放代理。
+	// 注意与 TaskTypeProxy（Agent 自身启动代理/端口转发服务）区分。
+	case "proxyScan", "proxy_scan":
+		coreTask.Type = model.TaskTypeProxyScan
+
 	// 以下 Master 扫描类型当前没有对应的 Core Runner，明确返回错误而不是
 	// 让原样类型一路透传到执行阶段再报 "no runner found"，便于定位契约缺口。
-	case "proxyScan", "proxy_scan", "fileScan", "file_scan", "otherScan", "other_scan":
+	case "fileScan", "file_scan", "otherScan", "other_scan":
 		return nil, fmt.Errorf("unsupported task type: %s", ct.TaskType)
 	}
 

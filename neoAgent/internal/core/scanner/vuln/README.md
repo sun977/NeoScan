@@ -34,7 +34,7 @@ internal/core/scanner/vuln/
 - **结果字段**（与 Master ETL `VulnFindingAttributes.Findings` 对齐）：`id`（template-id）、`name`、`type`、`severity`（小写）、`description`、`solution`（remediation）、`reference`（join 字符串）、`cve`/`cve_ids`、`ip`、`port`（matched-at/URL 解析）、`url`、`host`、`matched_at`、`target_type`（http→web；network/ssl→service；dns/file→host）、`extracted_results`、`tags`、`timestamp`、`curl_command`、`evidence`（extracted/request/response 截断摘要，各 2KB、总 4KB）。
 - **去重与排序**：去重键 `id|host|matched-at`；排序：严重程度高→低（critical>high>medium>low>info>unknown），再按 template-id/host/matched-at。
 - **输出**：`VulnScanResult` 实现 `reporter.TabularData`（`TemplateID | Severity | Name | Host | MatchedAt`）；支持全局 `--oj`（JSON）/`--oc`（CSV）。
-- **不负责**：非 YAML 的脚本型 POC（独立 `PocScanner` / `TaskTypePocScan`，后续实现；只注册 VulnScanner 时不会上报 `pocScan`）。
+- **不负责**：非 YAML 的脚本型 POC（独立 `PocScanner` / `TaskTypePocScan`）——用户 2026-12-31 确认**暂缓/搁置，以后再继续**；已预留 `TaskTypePocScan`、`task_to_core` 映射与 `TaskSupportFor` 的 `pocScan` 映射（只有注册 PocScanner 才会自动上报 `pocScan`）。
 
 ## CLI
 

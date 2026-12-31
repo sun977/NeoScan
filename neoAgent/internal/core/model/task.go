@@ -28,6 +28,7 @@ const (
 	TaskTypeBrute       TaskType = "brute_force"   // 弱口令爆破
 	TaskTypeSubdomain   TaskType = "subdomain"     // 子域名扫描
 	TaskTypeProxy       TaskType = "proxy"         // 代理服务 (Socks5/HTTP/Forward)
+	TaskTypeProxyScan   TaskType = "proxy_scan"    // 目标代理服务探测扫描（proxyScan；与 TaskTypeProxy 区分，当前为占位骨架）
 	TaskTypeRawCmd      TaskType = "raw_cmd"       // 原始命令执行
 )
 

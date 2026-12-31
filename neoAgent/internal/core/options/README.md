@@ -34,12 +34,13 @@ type TaskOption interface {
 | `scan_api.go` | `scan api` | `api_scan` | API 扫描（JS 接口提取；独立 Runner） |
 | `scan_brute.go` | `scan brute` | `brute_force` | 弱口令爆破，含按 `service` 推断默认端口的逻辑 |
 | `scan_dir.go` | `scan dir` | `dir_scan` | 目录扫描参数定义（DirScanner 已实现） |
-| `scan_vuln.go` | `scan vuln` | `vuln_scan` | 漏洞扫描参数定义（VulnScanner 已实现：Nuclei 外部二进制封装，需安装 nuclei >= v3；脚本型 POC 的 PocScanner 为后续任务） |
+| `scan_vuln.go` | `scan vuln` | `vuln_scan` | 漏洞扫描参数定义（VulnScanner 已实现：Nuclei 外部二进制封装，需安装 nuclei >= v3；脚本型 POC 的 PocScanner 暂缓（已留口子，以后再继续）） |
 | `scan_subdomain.go` | `scan subdomain` | `subdomain` | 子域名扫描参数定义（SubdomainScanner 已实现） |
+| `scan_proxy_scan.go` | `scan proxy_scan` | `proxy_scan` | 目标代理服务探测扫描骨架（Master `proxyScan`；占位未实现，未注册 Runner/不上报能力；与 `proxy` 命令区分） |
 | `proxy.go` | `neoAgent proxy` | `proxy` | 代理/端口转发参数定义（⚠️ 底层 Runner 仍未接入；命令只打印 Task JSON） |
 | `scan_run.go` | `scan run` | - | `ScanRunOptions`，**不实现 `TaskOption` 接口**，是自动化全流程扫描（Pipeline）专用的参数容器，一次运行内部会编排出多个子任务，因此没有单一的 `ToTask()` |
 
-> **当前实现状态（2026-12-31）**：`scan_dir`（DirScanner）、`scan_vuln`（VulnScanner：Nuclei 外部二进制封装，运行机需安装 nuclei >= v3 + 模板）、`scan_subdomain`（SubdomainScanner）、`scan_api`（ApiScanner）均已实现并注册到 RunnerManager；`proxy` 与脚本型 POC（`TaskTypePocScan`/后续 PocScanner）尚未实现（`poc_scan` 任务目前无 Runner，能力上报也不会包含 `pocScan`）。`scan_run` 全量模式包含 Web → Vuln → Brute，可用 `--no-vuln` 关闭 Vuln。完整参数与实现状态见 [`docs/核心设计/指令集规范/Agent指令集规范.md`](../../../docs/核心设计/指令集规范/Agent指令集规范.md) 第 3 章。
+> **当前实现状态（2026-12-31）**：`scan_dir`（DirScanner）、`scan_vuln`（VulnScanner：Nuclei 外部二进制封装，运行机需安装 nuclei >= v3 + 模板）、`scan_subdomain`（SubdomainScanner）、`scan_api`（ApiScanner）均已实现并注册到 RunnerManager；`proxy` 与脚本型 POC（`TaskTypePocScan`/PocScanner 暂缓、已留口子）尚未实现（`poc_scan` 任务目前无 Runner，能力上报也不会包含 `pocScan`）。`scan_run` 全量模式包含 Web → Vuln → Brute，可用 `--no-vuln` 关闭 Vuln。完整参数与实现状态见 [`docs/核心设计/指令集规范/Agent指令集规范.md`](../../../docs/核心设计/指令集规范/Agent指令集规范.md) 第 3 章。另：`scan_proxy_scan.go`（目标代理探测扫描 `proxy_scan`）已建骨架与参数，但发现/验证逻辑未实现（占位 Scanner 返回明确未实现错误），未注册 RunnerManager、不上报 `proxyScan`；`proxy.go` 是 Agent 自身代理服务参数，与 `proxy_scan` 不同。
 
 ## 如何使用（新增一个扫描指令的标准流程）
 

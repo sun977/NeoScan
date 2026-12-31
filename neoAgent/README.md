@@ -224,8 +224,8 @@ NEOSCAN_REDIS_PASSWORD=your_password
 - **版本独立**：nuclei 二进制与模板独立于 neoAgent 升级，需在部署时单独安装/更新；首次使用执行 `nuclei -update-templates` 安装模板到 `~/nuclei-templates`（或通过 `--templates` 指定自定义目录）
 - 详见 `internal/core/scanner/vuln/README.md`
 
-### POC扫描（脚本型，后续独立能力）
-- **现状**：独立 `PocScanner`（Master 能力名 `pocScan`，核心 `TaskTypePocScan`）为后续任务，尚未实现；本期只注册 Nuclei VulnScanner，不会向 Master 上报 `pocScan`
+### POC扫描（脚本型，暂缓）
+- **现状**：独立 `PocScanner`（Master 能力名 `pocScan`，核心 `TaskTypePocScan`）**暂缓/搁置**（以后再继续）；已留 `TaskTypePocScan`/映射/能力上报口子；本期只注册 Nuclei VulnScanner，不会向 Master 上报 `pocScan`
 - **规划**：执行本地可信 POC 脚本（如 Python/Shell），带白名单、超时与资源限制，结果字段对齐 Master ETL `poc_scan`
 
 ### 目录扫描
@@ -243,10 +243,10 @@ NEOSCAN_REDIS_PASSWORD=your_password
 - **字典攻击**: 内置和自定义字典
 - **智能爆破**: 基于目标特征的密码生成
 
-### 代理扫描
-- **代理发现**: HTTP/SOCKS代理探测
-- **代理验证**: 代理可用性和匿名性测试
-- **代理链**: 多级代理检测
+### 代理服务探测扫描（proxy_scan，占位未实现）
+> 这是「扫描目标是否运行开放/违规代理」，对应 Master 的 `proxyScan`；与顶层 `neoAgent proxy` 命令（Agent 自身启动 SOCKS5/HTTP 代理/端口转发服务，TaskTypeProxy，当前也仅占位）**不是同一能力**。
+- **现状**：已建独立能力骨架（`TaskTypeProxyScan` / `scan proxy_scan` CLI / options / task_to_core 与 task_support 映射 / 占位 Scanner）。发现、验证与匿名性测试逻辑**尚未实现**，执行返回明确未实现错误；未注册 RunnerManager，**不会向 Master 上报 `proxyScan`**。
+- **规划**：代理发现（HTTP/HTTPS/SOCKS4/SOCKS5）、可用性验证、匿名性测试；实现方式提案见 `docs/原子模块设计/代理扫描设计/ProxyScan模块设计文档.md`（待评审）
 
 ## 插件系统
 

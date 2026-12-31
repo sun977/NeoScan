@@ -180,7 +180,7 @@ Agent 上报的 `TaskResult.Result` 必须包含以下两个字段：
 
 ### 3.6 PoC 验证 (poc_scan)
 
-*   **对应工具**: 独立 `PocScanner`（脚本型 POC，**后续任务，当前未实现**）；Nuclei 自定义 YAML POC 仍走 `vuln_scan` 的 `--templates`，不走 `poc_scan`。
+*   **对应工具**: 独立 `PocScanner`（脚本型 POC，**暂缓/已留口子，当前未实现**）；Nuclei 自定义 YAML POC 仍走 `vuln_scan` 的 `--templates`，不走 `poc_scan`。
 *   **Master 接收字段**: `attributes`
 
 ```json

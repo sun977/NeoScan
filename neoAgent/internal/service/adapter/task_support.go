@@ -28,6 +28,7 @@ var masterScanTypesByTaskType = map[model.TaskType][]protocol.MasterScanType{
 	model.TaskTypeVulnScan:  {protocol.MasterTypeVulnScan},
 	model.TaskTypePocScan:   {protocol.MasterTypePocScan},
 	model.TaskTypeSubdomain: {protocol.MasterTypeSubDomainScan},
+	model.TaskTypeProxyScan: {protocol.MasterTypeProxyScan},
 }
 
 // TaskSupportFor 根据 RunnerManager 中已注册的 Core 任务类型生成上报给 Master 的

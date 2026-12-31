@@ -30,7 +30,7 @@ func TestToCoreTask_EveryMasterScanType(t *testing.T) {
 		{name: "dirScan", taskType: "dirScan", wantType: model.TaskTypeDirScan},
 		{name: "subDomainScan", taskType: "subDomainScan", wantType: model.TaskTypeSubdomain},
 		{name: "apiScan", taskType: "apiScan", wantType: model.TaskTypeApiScan},
-		{name: "proxyScan (unsupported)", taskType: "proxyScan", wantErr: true},
+		{name: "proxyScan", taskType: "proxyScan", wantType: model.TaskTypeProxyScan},
 		{name: "fileScan (unsupported)", taskType: "fileScan", wantErr: true},
 		{name: "otherScan (unsupported)", taskType: "otherScan", wantErr: true},
 	}
@@ -78,6 +78,7 @@ func TestToCoreTask_InternalAliases(t *testing.T) {
 		{taskType: "dir_scan", wantType: model.TaskTypeDirScan},
 		{taskType: "subdomain_scan", wantType: model.TaskTypeSubdomain},
 		{taskType: "subdomainScan", wantType: model.TaskTypeSubdomain},
+		{taskType: "proxy_scan", wantType: model.TaskTypeProxyScan},
 	}
 
 	translator := NewTaskTranslator()

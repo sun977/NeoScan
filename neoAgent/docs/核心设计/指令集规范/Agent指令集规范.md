@@ -1,6 +1,6 @@
 # NeoAgent 指令集规范 (Instruction Set Architecture)
 
-- **版本**: v1.5
+- **版本**: v1.6
 - **日期**: 2026-12-31
 - **作者**: sun977
 - **状态**: 正式生效
@@ -15,6 +15,7 @@
 | v1.3 | 2026-08-04 | 修复 3.5 节记录的技术债：新增 `internal/core/options/scan_brute.go`（`BruteScanOptions`），将 `cmd/agent/scan/brute.go` 中散落的端口默认值推断逻辑收敛进 `Validate()`，`brute` 命令改为标准的 `NewXxxOptions → Validate → ToTask` 三段式，与其余已实现扫描指令的组织方式统一；`BruteScanner.Run()` 接口保持不变 |
 | v1.4 | 2026-08-07 | `api_scan` 从 `web_scan` 的 `mode:"api"` 参数独立成自己的 TaskType（`model.TaskTypeApiScan`）与 `ApiScanner`，新增独立的 3.4 节（骨架版本，JS 接口提取逻辑待 `Web-JS接口提取实施文档.md` 补充），原 3.4-3.9 节顺延为 3.5-3.10；同步移除 3.3 节中“Master 下发的 `api_scan` 也会被翻译成同一个 TaskType”的过时描述 |
 | v1.5 | 2026-12-31 | 核对实现状态：3.4 API 扫描已完整实现；3.7 目录扫描、3.9 子域名扫描标记为已实现并更新参数；3.8 漏洞扫描（Nuclei 外部二进制，需安装 nuclei >= v3）已实现并更新参数/状态；3.10 代理仍未实现；POC 能力独立建模（`TaskTypePocScan` / `pocScan`，PocScanner 后续） |
+| v1.6 | 2026-12-31 | 新增 3.11 节 `proxy_scan`（目标代理服务探测扫描）占位骨架说明；与 3.10 `proxy`（Agent 自身启动代理/端口转发服务）区分 |
 
 ---
 
@@ -160,7 +161,7 @@ NeoAgent 作为一个多模态执行单元，需要统一处理来自不同源�
 
 ### 3.8 漏洞扫描 (vuln_scan) —— **已实现（Phase 5.2）**
 
-**描述**: 调用 Nuclei 模板进行漏洞扫描（VulnScanner）。**Agent 运行机需另行安装 nuclei >= v3 与模板目录**（`nuclei -update-templates`）；Nuclei 自定义 YAML POC 通过 `--templates` 使用；非 YAML 脚本型 POC 由后续独立 `PocScanner`（`poc_scan`/`pocScan`）承担，当前未实现且不会上报能力。
+**描述**: 调用 Nuclei 模板进行漏洞扫描（VulnScanner）。**Agent 运行机需另行安装 nuclei >= v3 与模板目录**（`nuclei -update-templates`）；Nuclei 自定义 YAML POC 通过 `--templates` 使用；非 YAML 脚本型 POC 由独立 `PocScanner`（`poc_scan`/`pocScan`）承担（**暂缓/已留口子**，当前未实现且不会上报能力）。
 
 **TaskType**: `vuln_scan`（`model.TaskTypeVulnScan`）。CLI 命令：`neoAgent scan vuln`。
 
@@ -215,6 +216,26 @@ NeoAgent 作为一个多模态执行单元，需要统一处理来自不同源�
 | `forward` | `--forward, -f` | string | No | - | 转发目标，仅 `port_forward` 模式下必填（`Validate()` 会强制校验） |
 
 **现状**: 参数已按 `options.ProxyOptions` 完整定义并通过 `Validate()` 校验，但 `cmd/agent/proxy/root.go` 的 `RunE` 只会把 `ToTask()` 的结果打印成 JSON（源码标注 `TODO: 调用真正的 Runner`），`RunnerManager` 中也没有注册 `TaskTypeProxy` 对应的 Runner。上表参数目前**不会启动任何真实代理服务**。
+
+> 注意：本节是 **Agent 自身启动代理服务/端口转发**；**对目标主机做代理服务发现/验证扫描**的能力见 3.11 `proxy_scan`（独立 TaskType）。
+
+### 3.11 代理服务探测扫描 (proxy_scan) —— **占位（未实现）**
+
+**描述**: 对目标主机进行开放/违规代理发现与验证（HTTP/HTTPS/SOCKS4/SOCKS5，含可用性与匿名性）。对应 Master 扫描类型 `proxyScan`（代理服务探测扫描）。**与 3.10 的 `proxy`（Agent 自身启动代理/端口转发服务）是不同能力**。
+
+**TaskType**: `proxy_scan`（`model.TaskTypeProxyScan`）。CLI 命令：`neoAgent scan proxy_scan`。
+
+| 参数 (Task.Params) | CLI Flag | 类型 | 必选 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `target`（写入 `Task.Target`） | `-t/--target` | string | **Yes** | - | 目标 IP/CIDR/URL |
+| `proxy_ports` | `--ports` | string | No | `8080,3128,1080,8888` | 候选代理端口（逗号分隔） |
+| `threads` | `--threads` | int | No | `50` | 并发线程数 |
+| `timeout` | `--timeout` | int（秒） | No | `10` | 连接/验证超时 |
+| `proxy_types` | `--proxy-types` | string | No | `http,https,socks4,socks5` | 探测的代理类型 |
+| `test_url` | `--test-url` | string | No | `http://httpbin.org/ip` | 代理可用性/匿名性验证 URL |
+| `progress` | `-q/--quiet`（取反） | bool | No | CLI 默认开 | 过程输出（server 缺省关） |
+
+**现状**: 仅完成独立能力骨架（`TaskTypeProxyScan`、`task_to_core` 映射、`task_support` 映射、`internal/core/scanner/proxy_scan` 占位 Scanner、`factory.NewProxyScanScanner`、options/CLI）。`ProxyScanScanner.Run` 返回明确 `proxy_scan is not implemented yet` 错误（不假装成功）；**未注册 RunnerManager → 不会向 Master 上报 `proxyScan`**。发现/验证/匿名性逻辑与结果模型（对齐 Master ETL `ProxyDetectionAttributes`：ip/port/type/open/auth_required/banner/latency）待方案评审后实现，提案见 `docs/原子模块设计/代理扫描设计/ProxyScan模块设计文档.md`。
 
 ---
 

@@ -242,12 +242,12 @@ type Engine interface {
 - [x] 8. 单测 + fake nuclei E2E。
 - [x] 9. 验证 + 重建 `bin/neoAgent` + 真实 Nuclei v3.11.1 冒烟（自定义 YAML + 默认模板）。
 - [x] 10. 文档同步（设计文档状态、模块 README、开发进度 Changelog/总纲 5.3）。
-- [ ] 11. 后续独立任务：`PocScanner` 脚本引擎（`pocScan`）——本期仅预留 TaskType/映射/能力上报，未实现。
+- [ ] 11. **（暂缓/搁置）** 后续独立任务：`PocScanner` 脚本引擎（`pocScan`）——本期仅预留 TaskType/映射/能力上报，未实现；用户 2026-12-31 确认以后再继续。
 
 ## 12. 已确认决策（2026-12-31）
 
 1. **Nuclei 集成方式**：Phase 1 采用外部二进制封装（运行机需安装 nuclei ≥ v3 + 模板），预留 `Engine` 接口；短期外置，后续可评估内嵌二进制/库嵌入。
-2. **POC 能力建模**：`VulnScanner`（Nuclei，`vulnScan`）与 `PocScanner`（POC 脚本，`pocScan`）分开，按实际注册 Runner 上报能力；本期只实现 VulnScanner，PocScanner 后续。
+2. **POC 能力建模**：`VulnScanner`（Nuclei，`vulnScan`）与 `PocScanner`（POC 脚本，`pocScan`）分开，按实际注册 Runner 上报能力；本期只实现 VulnScanner；**PocScanner 暂缓/搁置（用户 2026-12-31 确认，以后有想法再继续）**，已留口子：`TaskTypePocScan`、`poc_scan → TaskTypePocScan` 映射、`TaskSupportFor` 的 `pocScan` 映射。
 3. **Nuclei 自定义 YAML POC**：属于 `VulnScanner` 的 `--templates`（文件/目录，可多个），不单独建引擎。
 4. **CLI 参数**：按 §7 草案实现（`--timeout` 默认 10s、`--rate-limit` 150、`--concurrency` 25、`--no-vuln` 默认在全量模式启用）。
 5. **结果字段**：按 §5 `VulnFinding` 字段与 JSON 命名（对齐 Master ETL `VulnFindingAttributes`）。

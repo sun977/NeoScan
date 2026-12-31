@@ -23,6 +23,7 @@ func TestTaskSupportFor_EachCoreType(t *testing.T) {
 		{name: "brute force", taskType: model.TaskTypeBrute, want: []string{"passScan"}},
 		{name: "vuln scan", taskType: model.TaskTypeVulnScan, want: []string{"vulnScan"}},
 		{name: "poc scan", taskType: model.TaskTypePocScan, want: []string{"pocScan"}},
+		{name: "proxy scan", taskType: model.TaskTypeProxyScan, want: []string{"proxyScan"}},
 		{name: "subdomain", taskType: model.TaskTypeSubdomain, want: []string{"subDomainScan"}},
 		// 以下 Core 类型当前没有合适的 Master scan_type，不应上报。
 		{name: "os scan not advertised", taskType: model.TaskTypeOsScan, want: []string{}},

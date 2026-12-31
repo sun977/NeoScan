@@ -35,7 +35,7 @@ func NewRunScanCmd() *cobra.Command {
 			case "false":
 				v := false
 				opts.WebCrawl = &v
-			// "auto" 或其他值：opts.WebCrawl 保持 nil，交给自动判断
+				// "auto" 或其他值：opts.WebCrawl 保持 nil，交给自动判断
 			}
 
 			if err := opts.Validate(); err != nil {
@@ -90,6 +90,14 @@ func NewRunScanCmd() *cobra.Command {
 	flags.BoolVar(&opts.WebScreenshot, "screenshot", false, "启用 Web 截图 (默认关闭)")
 	flags.StringVar(&webCrawl, "crawl", "auto", "是否启用深度爬取: auto(默认，自动判断)/true/false")
 	flags.IntVar(&opts.WebCrawlDepth, "crawl-depth", 2, "爬取深度（仅 --crawl=true 时生效）")
+
+	// 漏洞扫描参数（Nuclei 外部二进制封装；需安装 nuclei >= v3）
+	flags.BoolVar(&opts.NoVuln, "no-vuln", false, "禁用漏洞扫描（Nuclei；全量模式默认启用，需安装 nuclei）")
+	flags.StringVar(&opts.VulnTemplates, "vuln-templates", "", "Nuclei 模板路径/目录（逗号分隔；支持 cves 逻辑别名）")
+	flags.StringVar(&opts.VulnSeverity, "vuln-severity", opts.VulnSeverity, "漏洞等级过滤（逗号分隔）")
+	flags.StringVar(&opts.NucleiPath, "nuclei-path", opts.NucleiPath, "nuclei 可执行文件路径（默认从 PATH 查找）")
+	flags.StringVar(&opts.VulnTags, "vuln-tags", "", "显式模板标签（逗号分隔，覆盖 --auto-tags 推导）")
+	flags.BoolVar(&opts.AutoTags, "auto-tags", opts.AutoTags, "由 Web 扫描识别到的 TechStack 自动推导 Nuclei tags")
 
 	return cmd
 }

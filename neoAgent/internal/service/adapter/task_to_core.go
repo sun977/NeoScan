@@ -76,9 +76,9 @@ func (t *TaskTranslator) ToCoreTask(ct *clientModel.Task) (*model.Task, error) {
 		coreTask.Params["severity"] = "critical,high,medium"
 
 	case "poc_scan", "pocScan":
-		coreTask.Type = model.TaskTypeVulnScan
-		// POC 名称可能在 tool_params 或 meta 中
-		coreTask.Params["templates"] = "custom_pocs"
+		// POC 脚本扫描独立于 Nuclei 漏洞扫描：由后续 PocScanner（TaskTypePocScan）承担。
+		// 不再复用 vuln_scan + templates=custom_pocs（自定义 YAML POC 走 vuln_scan 的 templates）。
+		coreTask.Type = model.TaskTypePocScan
 
 	// Master 的弱口令扫描枚举名是 passScan；weakPassScan/weak_pass_scan 为历史
 	// 兼容别名。它们都应落到爆破扫描器 (TaskTypeBrute)，而不是漏洞扫描

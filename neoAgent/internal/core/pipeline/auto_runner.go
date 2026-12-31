@@ -45,9 +45,10 @@ func NewAutoRunner(opts *options.ScanRunOptions) *AutoRunner {
 	// 使用 Factory 获取全功能 BruteScanner 和 WebScanner
 	bruteScanner := factory.NewFullBruteScanner()
 	webScanner := factory.NewWebScanner()
+	vulnScanner := factory.NewVulnScanner()
 
 	// 初始化 Dispatcher
-	dispatcher := NewServiceDispatcher(StrategyFull, bruteScanner, webScanner, opts)
+	dispatcher := NewServiceDispatcher(StrategyFull, bruteScanner, webScanner, vulnScanner, opts)
 
 	return &AutoRunner{
 		targetGenerator: GenerateTargets(opts.Target),
@@ -314,6 +315,20 @@ func (r *AutoRunner) report(pCtx *PipelineContext) {
 			})
 		}
 		console.PrintResults(webTaskResults)
+	}
+
+	// Phase 2: Vuln Scan Results
+	if len(pCtx.VulnResults) > 0 {
+		fmt.Println("\n[Vuln Scan] Vulnerabilities Found:")
+		var vulnTaskResults []*model.TaskResult
+		for _, res := range pCtx.VulnResults {
+			if res != nil {
+				vulnTaskResults = append(vulnTaskResults, &model.TaskResult{
+					Result: *res,
+				})
+			}
+		}
+		console.PrintResults(vulnTaskResults)
 	}
 
 	// Phase 2: Brute Force Results

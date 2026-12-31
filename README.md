@@ -535,6 +535,7 @@ master:
 - **Master节点**: 4核CPU, 8GB内存, 100GB存储
 - **Agent节点**: 2核CPU, 4GB内存, 50GB存储
 - **依赖服务**: MySQL 8.0+, Redis 6.0+, RabbitMQ 3.8+
+- **Agent 漏洞扫描额外依赖**: 使用漏洞扫描（Nuclei 模板扫描）时，Agent 运行机需另行安装 nuclei（建议 v3+）及模板目录（`--nuclei-path` / `PATH`），详见 [neoAgent/README.md](neoAgent/README.md) 与 [internal/core/scanner/vuln/README.md](neoAgent/internal/core/scanner/vuln/README.md)
 
 ### Docker部署
 项目支持Docker Compose部署，包含Master节点、Agent节点以及依赖服务。

@@ -24,6 +24,7 @@ const (
 	TaskTypeApiScan     TaskType = "api_scan"      // API 扫描（JS 接口提取等），独立于 web_scan，见 docs/爬虫/web扫描模块重构文档.md
 	TaskTypeDirScan     TaskType = "dir_scan"      // 目录扫描
 	TaskTypeVulnScan    TaskType = "vuln_scan"     // 漏洞扫描 (Nuclei)
+	TaskTypePocScan     TaskType = "poc_scan"      // POC 脚本扫描（独立于 Nuclei 模板扫描，后续 PocScanner 实现）
 	TaskTypeBrute       TaskType = "brute_force"   // 弱口令爆破
 	TaskTypeSubdomain   TaskType = "subdomain"     // 子域名扫描
 	TaskTypeProxy       TaskType = "proxy"         // 代理服务 (Socks5/HTTP/Forward)

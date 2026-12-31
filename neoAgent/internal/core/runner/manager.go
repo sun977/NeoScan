@@ -69,6 +69,12 @@ func NewRunnerManager() *RunnerManager {
 	SubdomainScanner := factory.NewSubdomainScanner()
 	m.Register(SubdomainScanner)
 
+	// 注册 VulnScanner（Nuclei 外部二进制封装）
+	// 运行机需安装 nuclei（>= v3）与模板目录；注册后 TaskSupportFor 自动上报 vulnScan。
+	// 注意：POC 脚本扫描（pocScan）为独立能力，由后续 PocScanner 注册后单独上报。
+	VulnScanner := factory.NewVulnScanner()
+	m.Register(VulnScanner)
+
 	return m
 }
 

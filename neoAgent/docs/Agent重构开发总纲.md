@@ -114,7 +114,7 @@ neoAgent/
 
 ### 阶段五：深度探测与漏洞扫描 (Deep Recon & Vulnerability Scanning) —— **Exploitation**
 **目标**: 补齐 Web 深度信息收集、真正的漏洞扫描引擎以及主动暴露面试探能力。
-**状态**: 🏃 **进行中**（5.1/5.1.1/5.2 已完成；5.4 的 DirScanner/SubdomainScanner 已完成；5.3 漏洞扫描待启动）
+**状态**: 🟢 **Phase 5 主要交付已完成**（5.1/5.1.1/5.2/5.3/5.4 已完成；5.3 为 Nuclei 外部二进制 Phase 1；POC 脚本型 PocScanner 为后续独立能力）
 
 - [x] **5.1 Web 扫描深度增强 (Web Crawler & Passive Analyzer)** — 🟢 **已完成，Sprint 0-6 全部收尾**，详细拆分见 [`docs/爬虫/Web爬虫与被动分析器实施文档-v1.0.md`](./爬虫/Web爬虫与被动分析器实施文档-v1.0.md)：
     - [x] **Sprint 0**：依赖引入 (`goquery`) + `crawler` 包骨架 + `WebResult` 新增字段 (`Depth/Forms/Params/Leaks`)。
@@ -137,10 +137,12 @@ neoAgent/
     - [x] **架构试探与回退**：曾尝试把 `WebScanner` 的 `crawler` 模块下沉为 `internal/core/lib/crawler` 通用模块；验证后判定此路不通，已完整回退，`crawler` 迁回 `internal/core/scanner/web/crawler` 作为 `WebScanner` 私有实现，正式确立"原子扫描器隔离原则"。
     - [x] **功能实现（14 步全部完成）**：`extract.go`（三层置信度正则提取）+ `filter.go`（清洗/黑名单/去重）+ `fetch.go`（`normalizeTarget` + go-rod 单页抓取，含 Windows 系统 Chrome CDP target 兼容性修复）+ `bfs.go`（独立 BFS 队列 `apiCrawler`）+ `api_scanner.go`（`Run()` 完整编排逻辑）。
     - [x] **端到端验收**（步骤 14）：`api_scanner_e2e_test.go` 覆盖 A/B/C/D/E 五个用例（单页高置信度提取/BFS 深度爬取/JS 超限截断/跨域隔离/不可达目标），全量 25 个测试 PASS，`go vet` 无告警，详见 [`docs/API扫描-js提取/API扫描实施文档.md`](./API扫描-js提取/API扫描实施文档.md)。
-- [ ] **5.3 漏洞扫描原子能力落地 (Vuln Scanner)**:
-    - [ ] 封装 Nuclei 执行引擎 (`internal/core/scanner/vuln`)。
-    - [ ] 根据 WebScanner 识别出的技术栈动态过滤 Nuclei 模板。
-    - [ ] 真实落地 "Vuln First" 调度策略，打通全流程。
+- [x] **5.3 漏洞扫描原子能力落地 (Vuln Scanner)**（2026-12-31 完成 Phase 1：Nuclei 外部二进制封装）:
+    - [x] 封装 Nuclei 执行引擎 (`internal/core/scanner/vuln`：`Engine` 接口 + `BinaryEngine`；需运行机安装 nuclei >= v3 + 模板，`--nuclei-path`/`nuclei_path`；失败 fail-fast；Engine 接口预留内嵌/库嵌入)。
+    - [x] 根据 WebScanner 识别出的技术栈动态过滤 Nuclei 模板（`scan run` 使用 `WebResult.TechStack` 归一化为 `-tags`，`--vuln-tags` 覆盖、`--auto-tags` 开关；无 WebResults 回退 Web 类服务 URL）。
+    - [x] 真实落地 "Vuln First" 调度策略，打通全流程（dispatcher 高优先级顺序 Web → Vuln → Brute；`scan vuln` CLI 实现；`RunnerManager` 注册并只上报 `vulnScan`）。
+    - [x] POC 能力独立建模：新增 `TaskTypePocScan`；`task_to_core.go` 的 `poc_scan/pocScan` → `TaskTypePocScan`；`task_support.go` 拆分为 `vulnScan`/`pocScan` 按实际 Runner 上报。`PocScanner`（脚本型 POC）为后续独立任务，本期未实现。
+    - 详见 `docs/原子模块设计/漏洞扫描设计/VulnScanner模块设计文档.md` 与 `internal/core/scanner/vuln/README.md`。
 - [x] **5.4 目录与子域名扫描 (Dir & Subdomain Scanner)**（DirScanner 完成，SubdomainScanner 2026-12-31 完成）:
     - [x] 实现 DirScanner，基于高并发 HTTP 请求进行敏感路径/备份文件爆破。**Phase 1~8 全部完成**：真递归扫描（命中目录前缀 × 主字典重放）、通配符检测（两阶段采样 + 指纹自校准）、Worker 池并发（探测请求纳入限流）、参数分级 CLI（`--help` P0 常用 / `--help-all` 全部 40 个）、Master 下发链路（`dirScan` → `TaskTypeDirScan`，与 CLI 共用执行核心）、完整模块 README。详见 [`docs/原子模块设计/目录扫描设计/DirScanner开发实施文档.md`](./原子模块设计/目录扫描设计/DirScanner开发实施文档.md) 与 `internal/core/scanner/dir/README.md`。
     - [x] 实现 SubdomainScanner，基于并发 DNS 解析进行子域名枚举。**Phase 1 已完成（2026-12-31）**：内置 1527 条字典（去重/规范化/线程安全）、泛解析检测（默认过滤 + `--keep-wildcard`）、DNS 错误分类与重试（5s / 1 次）、IPv4/IPv6 拆分结果（方案 B）、`--dns-server` 多 server 失败切换、连续超时熔断、CLI `scan subdomain` + RunnerManager 注册（自动上报 `subDomainScan`）。详见 [`docs/原子模块设计/子域名扫描设计/subDomainScanner模块设计文档.md`](./原子模块设计/子域名扫描设计/subDomainScanner模块设计文档.md) 与 `internal/core/scanner/subdomain/README.md`。

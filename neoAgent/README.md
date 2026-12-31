@@ -216,10 +216,17 @@ NEOSCAN_REDIS_PASSWORD=your_password
 - **CMS检测**: 内容管理系统识别
 - **技术栈识别**: 框架、中间件识别
 
-### POC扫描
-- **漏洞验证**: 基于Nuclei的POC执行
-- **自定义POC**: 支持自定义漏洞检测脚本
-- **安全检测**: 常见安全漏洞检测
+### 漏洞扫描（VulnScanner / Nuclei）
+> **部署前置要求**：使用漏洞扫描能力前，Agent 运行机需另行安装 **Nuclei（建议 v3 及以上）** 并准备模板目录。可通过 `--nuclei-path` / task 参数 `nuclei_path` 指定二进制路径（默认从 `PATH` 查找 `nuclei`）；未安装时 `scan vuln` 明确报错，`scan run` 的 Vuln 阶段告警跳过（可用 `--no-vuln` 完全关闭）。
+- **模板扫描**：调用外部 nuclei 执行漏洞模板；Nuclei 自定义 YAML POC 通过 `--templates` 指定文件/目录（可多个，逗号分隔）
+- **命令示例**：`scan vuln -t <target> [--templates ...] [--severity ...] [--tags ...] [--nuclei-path ...]`
+- **全流程集成**：`scan run` 全量模式默认开启（Web → Vuln → Brute），可由 Web 识别的 `TechStack` 自动推导 Nuclei tags；`--no-vuln` 关闭
+- **版本独立**：nuclei 二进制与模板独立于 neoAgent 升级，需在部署时单独安装/更新；首次使用执行 `nuclei -update-templates` 安装模板到 `~/nuclei-templates`（或通过 `--templates` 指定自定义目录）
+- 详见 `internal/core/scanner/vuln/README.md`
+
+### POC扫描（脚本型，后续独立能力）
+- **现状**：独立 `PocScanner`（Master 能力名 `pocScan`，核心 `TaskTypePocScan`）为后续任务，尚未实现；本期只注册 Nuclei VulnScanner，不会向 Master 上报 `pocScan`
+- **规划**：执行本地可信 POC 脚本（如 Python/Shell），带白名单、超时与资源限制，结果字段对齐 Master ETL `poc_scan`
 
 ### 目录扫描
 - **目录爆破**: 常见目录和文件发现

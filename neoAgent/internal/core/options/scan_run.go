@@ -22,6 +22,14 @@ type ScanRunOptions struct {
 	WebScreenshot bool  // --screenshot (默认关闭，需显式开启)
 	WebCrawl      *bool // nil = 未指定，交给自动判断；非 nil = 用户显式指定
 	WebCrawlDepth int
+
+	// 漏洞扫描（Nuclei）相关选项
+	NoVuln        bool   // --no-vuln：禁用漏洞扫描（全量模式默认启用；nuclei 不可用时告警跳过）
+	VulnTemplates string // --vuln-templates：模板路径/目录（逗号分隔）
+	VulnSeverity  string // --vuln-severity：漏洞等级过滤
+	NucleiPath    string // --nuclei-path：nuclei 可执行文件路径
+	VulnTags      string // --vuln-tags：显式模板标签（覆盖自动推导）
+	AutoTags      bool   // --auto-tags：由 WebResults.TechStack 推导 Nuclei tags（默认 true）
 }
 
 func NewScanRunOptions() *ScanRunOptions {
@@ -31,6 +39,9 @@ func NewScanRunOptions() *ScanRunOptions {
 		EnableBrute:   false,     // 默认关闭爆破
 		NoWeb:         false,     // 默认开启 Web 扫描
 		WebScreenshot: false,     // 默认关闭截图
+		VulnSeverity:  "medium,high,critical",
+		NucleiPath:    "nuclei",
+		AutoTags:      true,
 	}
 }
 

@@ -48,6 +48,7 @@ func TestNewRunnerManager_RegistersExpectedTaskTypes(t *testing.T) {
 		model.TaskTypePortScan,
 		model.TaskTypeServiceScan,
 		model.TaskTypeSubdomain,
+		model.TaskTypeVulnScan,
 		model.TaskTypeWebScan,
 	}
 	if got := m.SupportedTaskTypes(); !reflect.DeepEqual(got, want) {

@@ -24,8 +24,10 @@ var masterScanTypesByTaskType = map[model.TaskType][]protocol.MasterScanType{
 	model.TaskTypeApiScan:     {protocol.MasterTypeApiScan},
 	model.TaskTypeDirScan:     {protocol.MasterTypeDirScan},
 	model.TaskTypeBrute:       {protocol.MasterTypePassScan},
-	model.TaskTypeVulnScan:    {protocol.MasterTypeVulnScan, protocol.MasterTypePocScan},
-	model.TaskTypeSubdomain:   {protocol.MasterTypeSubDomainScan},
+	// Nuclei 漏洞扫描与 POC 脚本扫描是两种独立能力；只注册了 VulnScanner 时不得上报 pocScan。
+	model.TaskTypeVulnScan:  {protocol.MasterTypeVulnScan},
+	model.TaskTypePocScan:   {protocol.MasterTypePocScan},
+	model.TaskTypeSubdomain: {protocol.MasterTypeSubDomainScan},
 }
 
 // TaskSupportFor 根据 RunnerManager 中已注册的 Core 任务类型生成上报给 Master 的

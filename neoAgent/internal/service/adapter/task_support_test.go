@@ -21,7 +21,8 @@ func TestTaskSupportFor_EachCoreType(t *testing.T) {
 		{name: "api scan", taskType: model.TaskTypeApiScan, want: []string{"apiScan"}},
 		{name: "dir scan", taskType: model.TaskTypeDirScan, want: []string{"dirScan"}},
 		{name: "brute force", taskType: model.TaskTypeBrute, want: []string{"passScan"}},
-		{name: "vuln scan", taskType: model.TaskTypeVulnScan, want: []string{"pocScan", "vulnScan"}},
+		{name: "vuln scan", taskType: model.TaskTypeVulnScan, want: []string{"vulnScan"}},
+		{name: "poc scan", taskType: model.TaskTypePocScan, want: []string{"pocScan"}},
 		{name: "subdomain", taskType: model.TaskTypeSubdomain, want: []string{"subDomainScan"}},
 		// 以下 Core 类型当前没有合适的 Master scan_type，不应上报。
 		{name: "os scan not advertised", taskType: model.TaskTypeOsScan, want: []string{}},
@@ -53,6 +54,7 @@ func TestTaskSupportFor_RegisteredRunners(t *testing.T) {
 		model.TaskTypeApiScan,
 		model.TaskTypeDirScan,
 		model.TaskTypeSubdomain,
+		model.TaskTypeVulnScan,
 	}
 	want := []string{
 		"apiScan",
@@ -63,6 +65,7 @@ func TestTaskSupportFor_RegisteredRunners(t *testing.T) {
 		"passScan",
 		"serviceScan",
 		"subDomainScan",
+		"vulnScan",
 		"webScan",
 	}
 	if got := TaskSupportFor(registered); !reflect.DeepEqual(got, want) {

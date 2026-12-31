@@ -3,12 +3,15 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
 	"neoagent/internal/core/model"
 	"neoagent/internal/core/options"
 	"neoagent/internal/core/scanner/brute"
+	"neoagent/internal/core/scanner/vuln"
+	vulnresult "neoagent/internal/core/scanner/vuln/result"
 	"neoagent/internal/core/scanner/web"
 	"neoagent/internal/pkg/logger"
 )
@@ -28,16 +31,17 @@ type ServiceDispatcher struct {
 	strategy     DispatchStrategy
 	bruteScanner *brute.BruteScanner
 	webScanner   *web.WebScanner
+	vulnScanner  *vuln.VulnScanner
 	opts         *options.ScanRunOptions // 全局选项，包含 Brute 开关和字典
-	// vulnScanner  *vuln.Scanner // Future
 }
 
 // NewServiceDispatcher 创建服务分发器
-func NewServiceDispatcher(strategy DispatchStrategy, bruteScanner *brute.BruteScanner, webScanner *web.WebScanner, opts *options.ScanRunOptions) *ServiceDispatcher {
+func NewServiceDispatcher(strategy DispatchStrategy, bruteScanner *brute.BruteScanner, webScanner *web.WebScanner, vulnScanner *vuln.VulnScanner, opts *options.ScanRunOptions) *ServiceDispatcher {
 	return &ServiceDispatcher{
 		strategy:     strategy,
 		bruteScanner: bruteScanner,
 		webScanner:   webScanner,
+		vulnScanner:  vulnScanner,
 		opts:         opts,
 	}
 }
@@ -55,35 +59,186 @@ func (d *ServiceDispatcher) Dispatch(ctx context.Context, pCtx *PipelineContext)
 }
 
 // dispatchHighPriority 分发高优先级任务 (Web, Vuln)
+//
+// 顺序：先 Web（Vuln 需要 WebResults 的 URL/TechStack）→ 再 Vuln（Nuclei）；
+// 两者都在 dispatchLowPriority（Brute）之前完成，保持 "Vuln First, Brute Last"。
 func (d *ServiceDispatcher) dispatchHighPriority(ctx context.Context, pCtx *PipelineContext) {
-	var wg sync.WaitGroup
-
-	// 1. Web Scan
+	// 1. Web Scan（阻塞等待，其内部已并发处理各端口）
 	if d.shouldScanWeb(pCtx) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			d.runWebScan(ctx, pCtx)
-		}()
+		d.runWebScan(ctx, pCtx)
 	}
 
-	// 2. Vuln Scan (Nuclei)
-	// Placeholder
-	if d.strategy == StrategyFull {
-		// 检查是否有服务可以扫描漏洞
-		// 这里简化处理，只要有开放服务就尝试 Vuln Scan
-		if len(pCtx.Services) > 0 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				logger.Infof("[%s] [Phase 2] Dispatching Vuln Scan...", pCtx.IP)
-				// TODO: 调用真实的 Vuln Scanner
-			}()
+	// 2. Vuln Scan（Nuclei）—— 使用 WebResults 的 URL / TechStack
+	d.runVulnScan(ctx, pCtx)
+}
+
+// runVulnScan 对 Web 结果（回退到 Web 类服务 URL）执行 Nuclei 漏洞扫描。
+// 单个目标失败只告警不中断；nuclei 不可用时告警跳过，不影响其余阶段。
+func (d *ServiceDispatcher) runVulnScan(ctx context.Context, pCtx *PipelineContext) {
+	if d.strategy != StrategyFull {
+		return
+	}
+	if d.opts != nil && d.opts.NoVuln {
+		return
+	}
+	if d.vulnScanner == nil {
+		return
+	}
+
+	targets := vulnTargetsFromContext(pCtx)
+	if len(targets) == 0 {
+		return
+	}
+
+	// tags：显式 --vuln-tags 优先；否则 AutoTags 时由 TechStack 推导
+	tags := ""
+	if d.opts != nil && strings.TrimSpace(d.opts.VulnTags) != "" {
+		tags = strings.TrimSpace(d.opts.VulnTags)
+	} else if d.opts != nil && d.opts.AutoTags {
+		tags = strings.Join(techStackTags(pCtx), ",")
+	}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for _, target := range targets {
+		wg.Add(1)
+		go func(target string) {
+			defer wg.Done()
+			logger.Infof("[%s] [Phase 2] Dispatching Vuln Scan for %s...", pCtx.IP, target)
+
+			task := model.NewTask(model.TaskTypeVulnScan, target)
+			if d.opts != nil {
+				if d.opts.VulnTemplates != "" {
+					task.Params["templates"] = d.opts.VulnTemplates
+				}
+				if d.opts.VulnSeverity != "" {
+					task.Params["severity"] = d.opts.VulnSeverity
+				}
+				if d.opts.NucleiPath != "" {
+					task.Params["nuclei_path"] = d.opts.NucleiPath
+				}
+				task.Params["progress"] = false
+			}
+			if tags != "" {
+				task.Params["tags"] = tags
+			}
+
+			results, err := d.vulnScanner.Run(ctx, task)
+			if err != nil {
+				logger.Warnf("[%s] Vuln scan skipped/failed for %s: %v", pCtx.IP, target, err)
+				return
+			}
+			for _, res := range results {
+				if res == nil || res.Status != model.TaskStatusSuccess {
+					continue
+				}
+				vr, ok := res.Result.(*vulnresult.VulnScanResult)
+				if !ok {
+					continue
+				}
+				mu.Lock()
+				for _, f := range vr.Findings {
+					pCtx.AddVulnResult(vulnFindingToModel(f))
+				}
+				mu.Unlock()
+			}
+		}(target)
+	}
+	wg.Wait()
+}
+
+// vulnFindingToModel 把扫描器结果转换为 PipelineContext 使用的摘要模型。
+func vulnFindingToModel(f *vulnresult.VulnFinding) *model.VulnResult {
+	if f == nil {
+		return &model.VulnResult{}
+	}
+	id := f.CVE
+	if id == "" {
+		id = f.ID
+	}
+	name := f.Name
+	if name == "" {
+		name = f.ID
+	}
+	return &model.VulnResult{
+		ID:          id,
+		Name:        name,
+		Severity:    f.Severity,
+		Description: f.Description,
+		Reference:   f.Reference,
+	}
+}
+
+// vulnTargetsFromContext 从 Web 结果取 URL；若没有则回退到 Web 类服务的 ip:port 构造 URL。
+func vulnTargetsFromContext(pCtx *PipelineContext) []string {
+	if pCtx == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	targets := make([]string, 0)
+	add := func(t string) {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return
+		}
+		if _, exists := seen[t]; exists {
+			return
+		}
+		seen[t] = struct{}{}
+		targets = append(targets, t)
+	}
+	for _, w := range pCtx.WebResults {
+		if w != nil {
+			add(w.URL)
 		}
 	}
+	if len(targets) == 0 {
+		for port, svc := range pCtx.GetAllServices() {
+			if svc == nil {
+				continue
+			}
+			scheme := ""
+			switch strings.ToLower(svc.Service) {
+			case "http", "http-alt", "http-proxy", "wbem-http":
+				scheme = "http"
+			case "https", "ssl/http", "ssl/https":
+				scheme = "https"
+			default:
+				continue
+			}
+			add(fmt.Sprintf("%s://%s:%d", scheme, pCtx.IP, port))
+		}
+	}
+	sort.Strings(targets)
+	return targets
+}
 
-	// 等待高优先级任务完成，以确保 "Vuln First"
-	wg.Wait()
+// techStackTags 把 WebResults.TechStack 归一化（小写、空白→-）并去重排序，作为 Nuclei -tags 输入。
+func techStackTags(pCtx *PipelineContext) []string {
+	if pCtx == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	tags := make([]string, 0)
+	for _, w := range pCtx.WebResults {
+		if w == nil {
+			continue
+		}
+		for _, tech := range w.TechStack {
+			tag := strings.ToLower(strings.TrimSpace(tech))
+			tag = strings.Join(strings.Fields(tag), "-")
+			if tag == "" {
+				continue
+			}
+			if _, exists := seen[tag]; exists {
+				continue
+			}
+			seen[tag] = struct{}{}
+			tags = append(tags, tag)
+		}
+	}
+	sort.Strings(tags)
+	return tags
 }
 
 // dispatchLowPriority 分发低优先级任务 (Brute)

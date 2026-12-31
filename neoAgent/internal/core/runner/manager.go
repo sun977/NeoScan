@@ -63,6 +63,12 @@ func NewRunnerManager() *RunnerManager {
 	DirScanner := factory.NewDirScanner()
 	m.Register(DirScanner)
 
+	// 注册 SubdomainScanner
+	// 补齐 Master 集群下发 subDomainScan 任务的执行能力（task_to_core.go 已映射）。
+	// 注册后 SupportedTaskTypes() 自动包含 subdomain，TaskSupportFor 自动上报 subDomainScan。
+	SubdomainScanner := factory.NewSubdomainScanner()
+	m.Register(SubdomainScanner)
+
 	return m
 }
 

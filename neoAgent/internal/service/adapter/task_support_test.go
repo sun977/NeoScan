@@ -52,6 +52,7 @@ func TestTaskSupportFor_RegisteredRunners(t *testing.T) {
 		model.TaskTypeWebScan,
 		model.TaskTypeApiScan,
 		model.TaskTypeDirScan,
+		model.TaskTypeSubdomain,
 	}
 	want := []string{
 		"apiScan",
@@ -61,6 +62,7 @@ func TestTaskSupportFor_RegisteredRunners(t *testing.T) {
 		"ipAliveScan",
 		"passScan",
 		"serviceScan",
+		"subDomainScan",
 		"webScan",
 	}
 	if got := TaskSupportFor(registered); !reflect.DeepEqual(got, want) {

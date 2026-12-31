@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 
 	"neoagent/internal/core/factory"
@@ -81,6 +82,21 @@ func (m *RunnerManager) Get(taskType model.TaskType) (Runner, error) {
 		return runner, nil
 	}
 	return nil, fmt.Errorf("no runner found for task type: %s", taskType)
+}
+
+// SupportedTaskTypes 返回当前已注册 Runner 的全部任务类型（按字典序排序）。
+// Agent 注册到 Master 时上报的 TaskSupport 应由此派生，保证"上报能力"与
+// "实际可执行能力"来自同一份事实来源，避免在注册处硬编码一份容易过期的列表。
+func (m *RunnerManager) SupportedTaskTypes() []model.TaskType {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	taskTypes := make([]model.TaskType, 0, len(m.runners))
+	for taskType := range m.runners {
+		taskTypes = append(taskTypes, taskType)
+	}
+	sort.Slice(taskTypes, func(i, j int) bool { return taskTypes[i] < taskTypes[j] })
+	return taskTypes
 }
 
 // Execute 执行任务

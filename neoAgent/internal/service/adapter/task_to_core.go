@@ -4,6 +4,7 @@ package adapter
 
 import (
 	"encoding/json"
+	"fmt"
 	"neoagent/internal/core/model"
 	clientModel "neoagent/internal/model/client"
 )
@@ -37,7 +38,7 @@ func (t *TaskTranslator) ToCoreTask(ct *clientModel.Task) (*model.Task, error) {
 	// 默认使用 Master 传递的类型，如果 switch 中有特殊处理则覆盖
 	coreTask := model.NewTask(model.TaskType(ct.TaskType), targetValue)
 	coreTask.ID = ct.TaskID
-	
+
 	// 3. 合并 Meta 到 Params
 	for k, v := range meta {
 		coreTask.Params[k] = v
@@ -79,9 +80,11 @@ func (t *TaskTranslator) ToCoreTask(ct *clientModel.Task) (*model.Task, error) {
 		// POC 名称可能在 tool_params 或 meta 中
 		coreTask.Params["templates"] = "custom_pocs"
 
-	case "weak_pass_scan", "weakPassScan":
-		coreTask.Type = model.TaskTypeVulnScan
-		coreTask.Params["templates"] = "weak_passwords"
+	// Master 的弱口令扫描枚举名是 passScan；weakPassScan/weak_pass_scan 为历史
+	// 兼容别名。它们都应落到爆破扫描器 (TaskTypeBrute)，而不是漏洞扫描
+	// (TaskTypeVulnScan)：模板扫描无法完成协议级弱口令验证。
+	case "passScan", "weak_pass_scan", "weakPassScan", "brute_force":
+		coreTask.Type = model.TaskTypeBrute
 
 	case "web_scan", "webScan":
 		coreTask.Type = model.TaskTypeWebScan
@@ -105,11 +108,17 @@ func (t *TaskTranslator) ToCoreTask(ct *clientModel.Task) (*model.Task, error) {
 	case "dir_scan", "dirScan":
 		coreTask.Type = model.TaskTypeDirScan
 
-	case "subdomain_scan", "subdomainScan":
+	// Master 枚举名为 subDomainScan（D 大写）；同时兼容历史 snake_case/camelCase 写法。
+	case "subdomain_scan", "subdomainScan", "subDomainScan":
 		coreTask.Type = model.TaskTypeSubdomain
 		coreTask.Params["mode"] = "brute"
+
+	// 以下 Master 扫描类型当前没有对应的 Core Runner，明确返回错误而不是
+	// 让原样类型一路透传到执行阶段再报 "no runner found"，便于定位契约缺口。
+	case "proxyScan", "proxy_scan", "fileScan", "file_scan", "otherScan", "other_scan":
+		return nil, fmt.Errorf("unsupported task type: %s", ct.TaskType)
 	}
-	
+
 	// 5. 处理 ToolParams (如果需要覆盖)
 	if ct.ToolParams != "" {
 		coreTask.Params["tool_params"] = ct.ToolParams

@@ -158,7 +158,9 @@ func (a *App) startMasterService(ctx context.Context) {
 		CPUCores:    hostInfo.CPUCores,
 		MemoryTotal: hostInfo.MemoryTotal,
 		DiskTotal:   hostInfo.DiskTotal,
-		TaskSupport: []string{"ipAliveScan", "fastPortScan", "fullPortScan", "serviceScan", "webScan"}, // 使用 Master 定义的有效 ScanType 这里应该先获取本机agent的能力类型
+		// 能力列表从 RunnerManager 实际注册的 Runner 动态生成，避免硬编码列表
+		// 与实际可执行能力脱节（例如新增 dir/api 扫描器后忘记上报）。
+		TaskSupport: adapter.TaskSupportFor(a.runnerManager.SupportedTaskTypes()),
 		Tags:        a.config.Agent.Tags,
 		TokenSecret: a.config.Master.TokenSecret,
 	}

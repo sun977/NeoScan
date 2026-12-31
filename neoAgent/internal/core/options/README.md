@@ -1,7 +1,7 @@
 # 任务参数解析与校验 (options)
 
-- **版本**: v1.0
-- **日期**: 2026-08-04
+- **版本**: v1.1
+- **日期**: 2026-12-31
 
 ## 作用
 
@@ -25,20 +25,21 @@ type TaskOption interface {
 
 | 文件 | 对应指令 | TaskType | 说明 |
 | :--- | :--- | :--- | :--- |
-| `types.go` | - | - | 定义 `TaskOption` 接口，所有 `XxxOptions` 的公共契约 |
+| `interface.go` | - | - | 定义 `TaskOption` 接口，所有 `XxxOptions` 的公共契约 |
 | `output.go` | 通用 | - | `OutputOptions`，定义 `-oc`/`-oj` 等结果输出参数，供各 Options 组合复用 |
 | `scan_alive.go` | `scan alive` | `ip_alive_scan` | IP 存活扫描（ICMP/ARP/TCP） |
 | `scan_port_service.go` | `scan port` | `port_scan` | 端口扫描 + 可选深度服务识别 |
 | `scan_os.go` | `scan os` | `os_scan` | 操作系统识别 |
 | `scan_web.go` | `scan web` | `web_scan` | Web 综合扫描（指纹/爬取/截图） |
+| `scan_api.go` | `scan api` | `api_scan` | API 扫描（JS 接口提取；独立 Runner） |
 | `scan_brute.go` | `scan brute` | `brute_force` | 弱口令爆破，含按 `service` 推断默认端口的逻辑 |
-| `scan_dir.go` | `scan dir` | `dir_scan` | 目录扫描参数定义（⚠️ 底层 `DirScanner` 未实现，见下文） |
-| `scan_vuln.go` | `scan vuln` | `vuln_scan` | 漏洞扫描参数定义（⚠️ 底层 `VulnScanner` 未实现，见下文） |
-| `scan_subdomain.go` | `scan subdomain` | `subdomain` | 子域名扫描参数定义（⚠️ 底层 `SubdomainScanner` 未实现，见下文） |
-| `proxy.go` | `neoAgent proxy` | `proxy` | 代理/端口转发参数定义（⚠️ 底层 Runner 未接入，见下文） |
+| `scan_dir.go` | `scan dir` | `dir_scan` | 目录扫描参数定义（DirScanner 已实现） |
+| `scan_vuln.go` | `scan vuln` | `vuln_scan` | 漏洞扫描参数定义（VulnScanner 已实现：Nuclei 外部二进制封装，需安装 nuclei >= v3；脚本型 POC 的 PocScanner 为后续任务） |
+| `scan_subdomain.go` | `scan subdomain` | `subdomain` | 子域名扫描参数定义（SubdomainScanner 已实现） |
+| `proxy.go` | `neoAgent proxy` | `proxy` | 代理/端口转发参数定义（⚠️ 底层 Runner 仍未接入；命令只打印 Task JSON） |
 | `scan_run.go` | `scan run` | - | `ScanRunOptions`，**不实现 `TaskOption` 接口**，是自动化全流程扫描（Pipeline）专用的参数容器，一次运行内部会编排出多个子任务，因此没有单一的 `ToTask()` |
 
-> ⚠️ **未实现能力的提示**：`scan_dir.go`/`scan_vuln.go`/`scan_subdomain.go`/`proxy.go` 中的 `Options` 结构体和 `Validate()` 逻辑是完整的，但对应的 Scanner/Runner 尚未实现，CLI 命令会在参数校验通过后直接报错 `xxx not implemented yet`（`proxy` 命令目前只会打印 Task JSON）。完整的实现状态与参数表格见 [`docs/Agent指令集规范.md`](../../../docs/Agent指令集规范.md) 第 3 章。
+> **当前实现状态（2026-12-31）**：`scan_dir`（DirScanner）、`scan_vuln`（VulnScanner：Nuclei 外部二进制封装，运行机需安装 nuclei >= v3 + 模板）、`scan_subdomain`（SubdomainScanner）、`scan_api`（ApiScanner）均已实现并注册到 RunnerManager；`proxy` 与脚本型 POC（`TaskTypePocScan`/后续 PocScanner）尚未实现（`poc_scan` 任务目前无 Runner，能力上报也不会包含 `pocScan`）。`scan_run` 全量模式包含 Web → Vuln → Brute，可用 `--no-vuln` 关闭 Vuln。完整参数与实现状态见 [`docs/核心设计/指令集规范/Agent指令集规范.md`](../../../docs/核心设计/指令集规范/Agent指令集规范.md) 第 3 章。
 
 ## 如何使用（新增一个扫描指令的标准流程）
 
@@ -60,8 +61,8 @@ type TaskOption interface {
     results, err := manager.Execute(ctx, task)
     ```
 
-更完整的接入流程（含 Scanner 实现、Factory 注册、Runner 注册）参见 [`docs/原子扫描器开发指南[定稿].md`](../../../docs/原子扫描器开发指南[定稿].md)。
+更完整的接入流程（含 Scanner 实现、Factory 注册、Runner 注册）参见 [`docs/00.原子扫描器开发指南[定稿].md`](../../../docs/00.原子扫描器开发指南[定稿].md)。
 
 ## 相关文档
-*   [`docs/Agent指令集规范.md`](../../../docs/Agent指令集规范.md)：每个 TaskType 的完整参数表格与实现状态。
-*   [`docs/原子扫描器开发指南[定稿].md`](../../../docs/原子扫描器开发指南[定稿].md)：新增原子扫描能力的完整 5 步流程。
+*   [`docs/核心设计/指令集规范/Agent指令集规范.md`](../../../docs/核心设计/指令集规范/Agent指令集规范.md)：每个 TaskType 的完整参数表格与实现状态。
+*   [`docs/00.原子扫描器开发指南[定稿].md`](../../../docs/00.原子扫描器开发指南[定稿].md)：新增原子扫描能力的完整 5 步流程。

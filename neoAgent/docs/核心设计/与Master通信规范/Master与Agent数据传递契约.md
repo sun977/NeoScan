@@ -145,24 +145,34 @@ Agent 上报的 `TaskResult.Result` 必须包含以下两个字段：
 
 ### 3.5 漏洞发现 (vuln_finding)
 
-*   **对应工具**: Nuclei, Xray, Nessus
+*   **对应工具**: Nuclei（VulnScanner 已实现，Phase 5.2）；Xray、Nessus 等后续可扩展
 *   **Master 接收字段**: `attributes`
+*   **Agent 侧字段来源**: `internal/core/scanner/vuln/result.VulnFinding`（Nuclei JSONL 解析），字段与 Master ETL `VulnFindingAttributes` 对齐。
 
 ```json
 {
   "findings": [
     {
-      "ip": "192.168.1.10",
-      "port": 80,                                     // [可选] 关联端口
-      "url": "http://192.168.1.10/login",             // [可选] 关联URL
-      "id": "CVE-2021-1234",                          // [必须] 漏洞唯一ID (或PluginID)
-      "name": "Apache Log4j RCE",                     // [必须] 漏洞名称
-      "cve": "CVE-2021-1234",                         // [可选] CVE编号
-      "severity": "high",                             // [必须] 严重等级 (critical/high/medium/low/info)
-      "confidence": "high",                           // [可选] 置信度
-      "description": "Remote Code Execution...",      // [可选] 描述
-      "solution": "Upgrade to version x.y.z",         // [可选] 修复建议
-      "evidence_ref": "ref-uuid-123"                  // [可选] 关联到 evidence 字段的引用
+      "id": "tech-detect",                       // [必须] 漏洞/模板唯一ID（VulnScanner 为 template-id）
+      "cve": "CVE-2021-1234",                    // [可选] 首个 CVE（若模板 classification.cve-id 非空）
+      "cve_ids": ["CVE-2021-1234"],              // [可选] 全部 CVE
+      "name": "Apache Log4j RCE",                // [必须] 漏洞名称
+      "type": "http",                            // [可选] 类型（http/network/dns/file/...）
+      "severity": "high",                        // [必须] 严重等级（critical/high/medium/low/info/unknown）
+      "confidence": 0.9,                         // [可选] 数值型置信度（float；Phase 1 预留，可为空）
+      "description": "Remote Code Execution...", // [可选] 描述
+      "solution": "Upgrade to version x.y.z",     // [可选] 修复建议（Nuclei info.remediation）
+      "reference": "https://...",                 // [可选] 参考链接（字符串；多个用 ", " 连接）
+      "target_type": "web",                       // [可选] web/service/host
+      "ip": "192.168.1.10",                       // [可选] 目标 IP
+      "port": 80,                                 // [可选] 关联端口
+      "url": "http://192.168.1.10/login",         // [可选] 关联 URL（Nuclei matched-at）
+      "evidence": "response: ...",                // [可选] 证据摘要（request/response/extracted 截断）
+      "matched_at": "http://.../login",           // [可选] 原始 matched-at
+      "extracted_results": ["..."],               // [可选] 提取结果
+      "tags": ["cve"],                            // [可选] 模板标签
+      "timestamp": "2026-01-01T00:00:00Z",        // [可选] 时间戳
+      "curl_command": "curl ..."                  // [可选] 复现命令
     }
   ]
 }
@@ -170,7 +180,7 @@ Agent 上报的 `TaskResult.Result` 必须包含以下两个字段：
 
 ### 3.6 PoC 验证 (poc_scan)
 
-*   **对应工具**: Custom PoC Runner
+*   **对应工具**: 独立 `PocScanner`（脚本型 POC，**后续任务，当前未实现**）；Nuclei 自定义 YAML POC 仍走 `vuln_scan` 的 `--templates`，不走 `poc_scan`。
 *   **Master 接收字段**: `attributes`
 
 ```json

@@ -14,7 +14,9 @@
 - 全流程：`scan run` 的 `ServiceDispatcher` 替换掉 Vuln 占位 TODO，落地“Vuln First, Brute Last”，并利用 WebScanner 的 `TechStack` 做模板标签过滤。
 - 结果：输出结构化 findings，字段与 Master ETL 的 `VulnFindingAttributes` 对齐，为后续 1b 入库做准备。
 
-## 2. 现状核对（2026-12-31，代码级）
+## 2. 实现前现状核对（2026-12-31 评审时快照；当前状态见 §14）
+
+> 本节记录 Phase 1 实现前的代码现状，用于说明问题背景；实现后状态以 §14 为准。
 
 | 项 | 现状 |
 |---|---|
@@ -154,7 +156,7 @@ type Engine interface {
 ```
 
 - `BinaryEngine`：保存 `nucleiPath`、默认参数；`Scan` 构建参数并 `exec.CommandContext` 执行，读取 stdout 逐行解析 JSONL，stderr 汇总为诊断；处理非零退出码但 stdout 有有效 JSONL 的情况（与 Nuclei 行为一致：有 findings 也可能进程退出码非 0）；`ctx` 取消/超时返回 `ctx.Err()`。
-- 命令参数（草稿，实现时对照 nuclei v3 `--help` 校验）：
+- 命令参数（已对照 Nuclei v3.11.1 `--help` 校验；默认模板与自定义模板均实测通过）：
   `-jsonl -silent -no-color -u <target> [-t <templates...>] [-severity <list>] [-tags <list>] [-etags <list>] [-rl <rate>] [-c <concurrency>] [-timeout <seconds>] [-retries <n>]` + `ExtraArgs`。
   多模板：`-t a -t b` 或逗号分隔；按实际 nuclei 版本验证。
 - **逻辑别名处理**：`task_to_core.go` 当前给 Master 任务写 `templates=cves` / `templates=custom_pocs`：
@@ -230,16 +232,17 @@ type Engine interface {
 
 ## 11. 实施步骤（与 `开发进度.md` §0.5 对齐）
 
-1. 现状梳理 + 设计文档初稿（本文件）。
-2. 设计评审定稿（确认 §3 方案、§7 参数、§5 字段）。
-3. `internal/core/scanner/vuln`（result / engine / scanner）。
-4. `options/scan_vuln.go`。
-5. `cmd/agent/scan/vuln.go`。
-6. `factory` + `RunnerManager` 注册。
-7. `pipeline/dispatcher.go` + `auto_runner.go` + `scan run` 参数。
-8. 单测 + fake nuclei E2E。
-9. 验证 + 重建 `bin/neoAgent` + 真实 nuclei 冒烟（若可用）。
-10. 文档同步（设计文档状态、模块 README、开发进度 Changelog/总纲 5.3）。
+- [x] 1. 现状梳理 + 设计文档初稿（本文件）。
+- [x] 2. 设计评审定稿（确认 §3 方案、§7 参数、§5 字段；补充 POC 独立建模决策）。
+- [x] 3. `internal/core/scanner/vuln`（result / engine / scanner）。
+- [x] 4. `options/scan_vuln.go`。
+- [x] 5. `cmd/agent/scan/vuln.go`。
+- [x] 6. `factory` + `RunnerManager` 注册；`TaskTypePocScan`/`task_to_core`/`task_support` 契约拆分。
+- [x] 7. `pipeline/dispatcher.go` + `auto_runner.go` + `scan run` 参数（Web → Vuln → Brute）。
+- [x] 8. 单测 + fake nuclei E2E。
+- [x] 9. 验证 + 重建 `bin/neoAgent` + 真实 Nuclei v3.11.1 冒烟（自定义 YAML + 默认模板）。
+- [x] 10. 文档同步（设计文档状态、模块 README、开发进度 Changelog/总纲 5.3）。
+- [ ] 11. 后续独立任务：`PocScanner` 脚本引擎（`pocScan`）——本期仅预留 TaskType/映射/能力上报，未实现。
 
 ## 12. 已确认决策（2026-12-31）
 

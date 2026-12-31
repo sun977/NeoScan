@@ -1,8 +1,8 @@
 # scan run 全流程处理逻辑
 
-> **版本**: v1.1
-> **更新日期**: 2026-08-14
-> **状态**: 核心流程已落地，部分细节过期（已标注）
+> **版本**: v1.2
+> **更新日期**: 2026-12-31
+> **状态**: 核心流程已落地，VulnScanner Phase 1 已接入（2026-12-31）
 
 ---
 
@@ -11,6 +11,7 @@
 | 日期 | 版本 | 变更说明 |
 |------|------|---------|
 | 2026-08-14 | v1.1 | 标注过期内容，Web Scan 已实现，补充 Vuln/Dir/API Scanner 状态 |
+| 2026-12-31 | v1.2 | VulnScanner Phase 1 已接入：Web → Vuln → Brute；补充 --no-vuln/--vuln-templates/--vuln-severity/--nuclei-path/--vuln-tags/--auto-tags 参数；nuclei 缺失时 Vuln 告警跳过 |
 
 ---
 
@@ -55,11 +56,11 @@ flowchart TD
         direction TB
         Phase2_Start --> HighPriority[高优先级任务组]:::implemented
         
-        %% 高优先级并行
-        subgraph HighPri ["Web & 漏洞 (并行)"]
+        %% 高优先级：Web → Vuln（顺序）
+        subgraph HighPri ["Web → 漏洞 (顺序)"]
             direction LR
             IsWeb{是 Web 服务?}:::decision -. "Yes" .-> WebScan[Web Scan<br/>Web 指纹/爬虫<br/>CDN 检测]:::implemented
-            HasVulnSvc{有潜在漏洞服务?}:::decision -. "Yes" .-> VulnScan[Vuln Scan<br/>POC 验证]:::planned
+            WebScan -->|"WebResults URL/TechStack"| VulnScan[Vuln Scan<br/>Nuclei 模板扫描]:::implemented
         end
         
         HighPriority --> HighPri
@@ -96,10 +97,10 @@ flowchart TD
     end
 ```
 
-> **变更说明**:
-> - Web Scan 已从 `planned` 更新为 `implemented`（2026-08 已实现）
-> - ~~Vuln Scan 仍为 `planned`~~（实际未实现，Phase 5.2 规划中）
-> - Dir Scanner 和 API Scanner **未接入** Pipeline（见 `internal/core/pipeline/README.md`）
+> **变更说明（2026-12-31 v1.2）**:
+> - Web Scan 已实现；**Vuln Scan（Phase 5.2）已实现**：外部 Nuclei 二进制封装（需安装 nuclei >= v3 + 模板），Web 完成后执行（使用 WebResults 的 URL/TechStack；无 WebResults 时回退 Web 类服务 URL），仍先于 Brute
+> - `scan run` 新增 `--no-vuln`、`--vuln-templates`、`--vuln-severity`、`--nuclei-path`、`--vuln-tags`、`--auto-tags`；nuclei 不可用时 Vuln 阶段告警跳过，不中断其他阶段
+> - Dir Scanner 和 API Scanner **仍未接入** Pipeline（见 `internal/core/pipeline/README.md`）
 
 ## 关键流程说明
 
@@ -109,13 +110,14 @@ flowchart TD
 - **Service Scan**: 基于 nmap-service-probes 指纹库识别服务版本。
 - **OS Scan**: 基于 TTL 和指纹推断操作系统。
 
-### Phase 2: 深度分析 (部分实现)
+### Phase 2: 深度分析 (核心已实现)
 - **Dispatcher**: 负责根据服务类型分发后续任务。
 - **Web Scan (已实现)**: 
   - 针对 Web 服务进行指纹识别、爬虫、CDN 边缘节点检测。
   - **状态**: ✅ 已完全实现（2026-08）
-- **Vuln Scan (~~规划中~~ 未实现)**: ~~针对 Web 服务进行 POC 漏洞验证~~
-  - **状态**: ❌ **未实现**（Phase 5.2 规划中，代码中标记 `// TODO`）
+- **Vuln Scan (已实现，Phase 5.2)**:
+  - 使用 `VulnScanner` 调用外部 nuclei 执行模板扫描；目标取 `WebResults.URL`（无则由 Web 类服务 URL 回退）；tags 默认由 `TechStack` 推导（`--vuln-tags` 覆盖、`--auto-tags` 关闭自动推导）。
+  - **状态**: ✅ 已实现（2026-12-31）；运行机需安装 nuclei >= v3 + 模板；nuclei 缺失时告警跳过 Vuln，可用 `--no-vuln` 关闭。
 - **Brute Force (已实现)**: 
   - 受 `--brute` 参数控制开启。
   - 针对 SSH, FTP, Telnet, MySQL, Postgres, Redis 等服务进行弱口令检测。
@@ -133,7 +135,9 @@ flowchart TD
 | `--target` | 初始化 | 决定扫描目标的数量和范围 | ✅ |
 | `--concurrency` | 循环控制 | 决定同时进行 Phase 1 的 IP 数量 | ✅ |
 | `--port` | Phase 1 | 决定端口扫描的覆盖范围 | ✅ |
-| ~~`--vuln`~~ | Phase 2 | ~~决定是否开启漏洞扫描~~ | ❌ **未实现** |
+| `--no-vuln` | Phase 2a | 禁用漏洞扫描（全量模式默认启用 Vuln；需 nuclei 可见） | ✅ |
+| `--vuln-templates` / `--vuln-severity` / `--nuclei-path` | Phase 2a | Nuclei 模板路径 / 等级过滤 / 二进制路径 | ✅ |
+| `--vuln-tags` / `--auto-tags` | Phase 2a | 显式 tags / 由 TechStack 自动推导 tags（默认 true） | ✅ |
 | `--brute` | Phase 2 | **关键开关**，决定是否进行弱口令爆破 | ✅ |
 | `--users/--pass` | Phase 2 | 仅在爆破开启时生效，覆盖默认字典 | ✅ |
 | `--web` | Phase 2a | 开启 Web 指纹识别/爬虫/CDN 检测 | ✅ |

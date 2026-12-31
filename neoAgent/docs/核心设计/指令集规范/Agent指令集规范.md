@@ -1,7 +1,7 @@
 # NeoAgent 指令集规范 (Instruction Set Architecture)
 
-- **版本**: v1.4
-- **日期**: 2026-08-07
+- **版本**: v1.5
+- **日期**: 2026-12-31
 - **作者**: sun977
 - **状态**: 正式生效
 
@@ -14,6 +14,7 @@
 | v1.2 | 2026-08-04 | 全面核对代码，根据实际开发状态重写 3.1-3.9节：删除代码中不存在的 `asset_scan`；修正 3.1/3.2 为真实存在的 `port_scan`（合并了原文档中重复的端口扫描与服务识别），并标注 Master 通道 `ip_alive_scan` 参数透传缺陷；新增 `ip_alive_scan`、`os_scan`、`brute_force` 三节（已实现但旧版文档从未收录）；3.6-3.9（`dir_scan`/`vuln_scan`/`subdomain`/`proxy`）恢复参数表格但按代码中 `options.*Options`/CLI Flag 逐字核实修正字段名与默认值，并在标题与正文中明确标注为**未实现**，避免误导用户认为可用 |
 | v1.3 | 2026-08-04 | 修复 3.5 节记录的技术债：新增 `internal/core/options/scan_brute.go`（`BruteScanOptions`），将 `cmd/agent/scan/brute.go` 中散落的端口默认值推断逻辑收敛进 `Validate()`，`brute` 命令改为标准的 `NewXxxOptions → Validate → ToTask` 三段式，与其余已实现扫描指令的组织方式统一；`BruteScanner.Run()` 接口保持不变 |
 | v1.4 | 2026-08-07 | `api_scan` 从 `web_scan` 的 `mode:"api"` 参数独立成自己的 TaskType（`model.TaskTypeApiScan`）与 `ApiScanner`，新增独立的 3.4 节（骨架版本，JS 接口提取逻辑待 `Web-JS接口提取实施文档.md` 补充），原 3.4-3.9 节顺延为 3.5-3.10；同步移除 3.3 节中“Master 下发的 `api_scan` 也会被翻译成同一个 TaskType”的过时描述 |
+| v1.5 | 2026-12-31 | 核对实现状态：3.4 API 扫描已完整实现；3.7 目录扫描、3.9 子域名扫描标记为已实现并更新参数；3.8 漏洞扫描（Nuclei 外部二进制，需安装 nuclei >= v3）已实现并更新参数/状态；3.10 代理仍未实现；POC 能力独立建模（`TaskTypePocScan` / `pocScan`，PocScanner 后续） |
 
 ---
 
@@ -94,10 +95,9 @@ NeoAgent 作为一个多模态执行单元，需要统一处理来自不同源�
 
 **说明**: 这里列出的是 `internal/core/options/scan_web.go` 中 `WebScanOptions.ToTask()` 真实写入 `Task.Params` 的字段，与 `cmd/agent/scan/web.go` 的 CLI Flag 一一对应。旧版本文档中的 `spider`/`headless` 字段为早期设计草稿，实际代码中从未实现，已在 v1.1 修正。
 
-### 3.4 API 扫描 (api_scan)
+### 3.4 API 扫描 (api_scan) —— **已实现**
 
-> 本章节参数表为骨架阶段的最小版本，`max_files` 参数与风险提示文案见
-> `docs/API扫描-js提取/Web-JS接口提取实施文档.md` 第二节，实施完成后需要合并补充到本节。
+> 参数表按最小版本记录；完整参数以 `internal/core/options/scan_api.go` 与 `internal/core/scanner/api/README.md` 为准。
 
 **描述**: 从抓取到的页面（含可选深度爬取子页面）中提取接口调用地址（JS 接口提取等）。
 
@@ -107,10 +107,10 @@ NeoAgent 作为一个多模态执行单元，需要统一处理来自不同源�
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `target`（写入 `Task.Target`） | `--target, -t` | string | **Yes** | - | 目标 URL/IP |
 | `port_range`（写入 `Task.PortRange`） | `--ports, -p` | string | No | `"80,443"` | 目标端口范围 |
-| `crawl` | `--crawl` | string | No | `"auto"` | `auto`(默认，骨架阶段等价于不爬) / `true` / `false`，是否深度爬取子页面 |
+| `crawl` | `--crawl` | string | No | `"auto"` | `auto`(默认，自动判断) / `true` / `false`，是否深度爬取子页面 |
 | `crawl_depth` | `--crawl-depth` | int | No | `2` | 深度爬取层数，仅 `crawl=true` 时生效 |
 
-**现状**: 参数已按 `internal/core/options/scan_api.go` 中 `ApiScanOptions.ToTask()` 完整定义并通过 `RunnerManager` 正确调度到 `ApiScanner`，但当前为骨架版本——`ApiScanner.Run()` 只组装 `URL`/`Depth` 两个定位字段，真正的 JS 接口提取逻辑（`APIs`/`APIsTruncated` 字段、`max_files` 参数）由 `docs/API扫描-js提取/Web-JS接口提取实施文档.md` 补充实现。
+**现状**: `ApiScanner` 已按 `docs/API扫描-js提取/API扫描实施文档.md` 完整实现（独立 BFS 抓取、go-rod 渲染、三层置信度 JS 接口提取、过滤去重；14 步交付并通过端到端验收），不再是骨架版本。
 
 ### 3.5 操作系统识别 (os_scan)
 **描述**: 通过 TCP/IP 协议栈指纹识别目标操作系统类型。
@@ -138,45 +138,69 @@ NeoAgent 作为一个多模态执行单元，需要统一处理来自不同源�
 
 **说明**: CLI 已改造为 `internal/core/options/scan_brute.go` 中的 `BruteScanOptions`（`NewBruteScanOptions` → `Validate` → `ToTask` 三段式），与其余已实现扫描指令的组织方式统一。按 `service` 推断默认端口的逻辑已收敛进 `Validate()`，不再散落在 CLI 命令里。`BruteScanner.Run()` 本身不受影响，仍从 `task.Params` 读取参数，接口无变化。
 
-### 3.7 目录扫描 (dir_scan) —— **未实现**
-**描述**: Web 目录爆破（设计目标，尚未落地）。
+### 3.7 目录扫描 (dir_scan) —— **已实现**
+
+**描述**: Web 目录/敏感文件爆破（DirScanner，Phase 1~8 交付：真递归、通配符检测、Worker 池并发、连续超时熔断、实时进度）。
 
 **TaskType**: `dir_scan`（`model.TaskTypeDirScan`）。CLI 命令：`neoAgent scan dir`。
 
 | 参数 (Task.Params) | CLI Flag | 类型 | 必选 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `target`（写入 `Task.Target`） | `--target, -t` | string | **Yes** | - | 目标 URL |
-| `dict` | `--dict, -d` | string | No | - | 字典文件路径 |
-| `extensions` | `--extensions, -e` | string | No | - | 文件后缀（如 `php,jsp`） |
-| `threads` | `--threads` | int | No | `10` | 并发线程数 |
+| `target`（写入 `Task.Target`） | `-t/--target` 或位置参数 | string | **Yes** | - | 目标 URL |
+| `wordlists` | `-w/--wordlists` | string | No | - | 自定义字典文件（追加内置字典；`--no-builtin` 可仅用外部字典） |
+| `extensions` | `-e/--extensions` | string | No | `php,asp,html,js,json,bak,git,env` | 文件扩展名列表 |
+| `threads` | `--threads` | int | No | `25` | 并发 Worker 数 |
+| `timeout` | `--timeout` | int（秒） | No | `10` | 单请求超时 |
+| `recursive` | `-r/--recursive` | bool | No | `false` | 递归扫描（默认关闭，显式开启） |
+| `max_retries` | `--max-retries` | int | No | `2` | 请求重试次数 |
+| `progress` | `-q/--quiet`（取反） | bool | No | CLI 默认开 | 实时进度/命中输出（server 缺省关） |
+| `circuit_breaker` | `--circuit-breaker` | int | No | `20` | 连续超时熔断阈值（0 禁用） |
 
-**现状**: 参数已按 `options.DirScanOptions` 完整定义并通过 `Validate()` 校验，但 `internal/core/scanner` 下没有 `DirScanner` 实现，`RunnerManager` 也未注册对应 Runner。`cmd/agent/scan/dir.go` 在校验参数通过后会直接 `return fmt.Errorf("dir scan not implemented yet")`，即上表参数目前**不会触发任何真实扫描**。
+**现状**: 已实现并注册到 RunnerManager；完整参数（40 个，含 `--help-all`）与 Master task.Params 契约见 `internal/core/scanner/dir/README.md` 与 `docs/原子模块设计/目录扫描设计/DirScanner开发实施文档.md`。
 
-### 3.8 漏洞扫描 (vuln_scan) —— **未实现**
-**描述**: 调用 POC/模板进行漏洞验证（设计目标，尚未落地）。
+### 3.8 漏洞扫描 (vuln_scan) —— **已实现（Phase 5.2）**
+
+**描述**: 调用 Nuclei 模板进行漏洞扫描（VulnScanner）。**Agent 运行机需另行安装 nuclei >= v3 与模板目录**（`nuclei -update-templates`）；Nuclei 自定义 YAML POC 通过 `--templates` 使用；非 YAML 脚本型 POC 由后续独立 `PocScanner`（`poc_scan`/`pocScan`）承担，当前未实现且不会上报能力。
 
 **TaskType**: `vuln_scan`（`model.TaskTypeVulnScan`）。CLI 命令：`neoAgent scan vuln`。
 
 | 参数 (Task.Params) | CLI Flag | 类型 | 必选 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `target`（写入 `Task.Target`） | `--target, -t` | string | **Yes** | - | 扫描目标 |
-| `templates` | `--templates` | string | No | - | 模板路径 |
-| `severity` | `--severity` | string | No | `"medium,high,critical"` | 漏洞等级过滤（逗号分隔字符串，非数组） |
+| `target`（写入 `Task.Target`） | `-t/--target` | string | **Yes** | - | 扫描目标 URL/主机 |
+| `templates` | `--templates` | string | No | nuclei 默认模板 | 模板路径/目录（逗号分隔；支持 `cves`→tags `cve`、`custom_pocs`→`custom_template_dir` 别名） |
+| `severity` | `--severity` | string | No | `"medium,high,critical"` | 漏洞等级过滤 |
+| `tags` / `exclude_tags` | `--tags` / task param `exclude_tags` | string | No | - | 模板标签过滤/排除 |
+| `nuclei_path` | `--nuclei-path` | string | No | `"nuclei"` | nuclei 可执行文件路径 |
+| `rate_limit` | `--rate-limit` | int | No | `150` | 每秒请求数（`-rl`） |
+| `concurrency` | `--concurrency` | int | No | `25` | 模板并发数（`-c`） |
+| `request_timeout` | `--timeout` | int（秒） | No | `10` | 单请求超时（`-timeout`） |
+| `retries` | `--retries` | int | No | `1` | 请求重试次数（`-retries`） |
+| `extra_args` | task param | string/list | No | - | 追加到 nuclei 命令行的额外参数 |
+| `custom_template_dir` | task param | string | No | `nuclei-templates/custom` | `custom_pocs` 别名指向的模板目录 |
+| `progress` | `-q/--quiet`（取反） | bool | No | CLI 默认开 | 过程输出（server 缺省关） |
 
-**现状**: 参数已按 `options.VulnScanOptions` 定义，但底层无 `VulnScanner` 实现。`cmd/agent/scan/vuln.go` 校验参数后直接 `return fmt.Errorf("vuln scan not implemented yet")`，上表参数目前**不会触发任何真实扫描**。Master 侧 `task_to_core.go` 中的 `poc_scan`/`weak_pass_scan` 也会被一并映射到这个未实现的 `vuln_scan`。
+**现状**: `internal/core/scanner/vuln`（result/engine/scanner）已实现并注册到 RunnerManager（只上报 `vulnScan`）；`scan run` 全量模式默认 Web → Vuln → Brute（可由 `WebResult.TechStack` 推导 tags；`--no-vuln` 关闭）。结果字段对齐 Master ETL `VulnFindingAttributes`。详见 `internal/core/scanner/vuln/README.md`。Master 侧 `poc_scan`/`pocScan` 已改映射到 `TaskTypePocScan`（不再复用 `vuln_scan`），`passScan` 映射到 `brute_force`。
 
-### 3.9 子域名扫描 (subdomain) —— **未实现**
-**描述**: 子域名枚举（设计目标，尚未落地）。
+### 3.9 子域名扫描 (subdomain) —— **已实现（Phase 1）**
+
+**描述**: 基于字典的 DNS 子域名枚举（A/AAAA/CNAME），内置泛解析检测（默认过滤，`--keep-wildcard` 保留并标记）。
 
 **TaskType**: `subdomain`（`model.TaskTypeSubdomain`）。CLI 命令：`neoAgent scan subdomain`。
 
 | 参数 (Task.Params) | CLI Flag | 类型 | 必选 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `domain`（写入 `Task.Target`） | `--domain, -d` | string | **Yes** | - | 根域名 |
-| `dict` | `--dict` | string | No | - | 字典文件路径 |
-| `threads` | `--threads` | int | No | `10` | 并发线程数 |
+| `target`（写入 `Task.Target`） | `-d/--domain` | string | **Yes** | - | 根域名（支持 URL 输入，自动规范化） |
+| `wordlists` | `-w/--wordlists` | string | No | - | 追加自定义字典文件（`--no-builtin` 可仅用外部字典） |
+| `skip_builtin` | `--no-builtin` | bool | No | `false` | 跳过内置 1527 条字典 |
+| `threads` | `--threads` | int | No | `10` | 并发 Worker 数 |
+| `timeout` | `--timeout` | int（秒） | No | `5` | 单次 DNS 查询超时 |
+| `retries` | `--retries` | int | No | `1` | 临时错误重试次数（NXDOMAIN 不重试） |
+| `keep_wildcard` | `--keep-wildcard` | bool | No | `false` | 保留泛解析命中并标记 `Wildcard` |
+| `dns_server` | `--dns-server` | string | No | 系统 DNS | 自定义 DNS 服务器（逗号分隔，多 server 失败切换） |
+| `circuit_breaker` | task param | int | No | `20` | 连续超时熔断阈值（0 禁用） |
+| `progress` | `-q/--quiet`（取反） | bool | No | CLI 默认开 | 过程输出（server 缺省关） |
 
-**现状**: 参数已按 `options.SubdomainScanOptions` 定义，但底层无 `SubdomainScanner` 实现。`cmd/agent/scan/subdomain.go` 校验参数后直接 `return fmt.Errorf("subdomain scan not implemented yet")`，上表参数目前**不会触发任何真实扫描**。
+**现状**: `internal/core/scanner/subdomain` 已实现并注册到 RunnerManager（自动上报 `subDomainScan`）；详见 `internal/core/scanner/subdomain/README.md`。
 
 ### 3.10 穿透代理 (proxy) —— **未实现**
 **描述**: 开启 SOCKS5/HTTP 代理服务或端口转发（设计目标，尚未落地）。

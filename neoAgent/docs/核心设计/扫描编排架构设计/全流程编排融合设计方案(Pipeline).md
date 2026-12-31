@@ -1,8 +1,8 @@
 # Phase 4.1 全流程编排融合设计方案 (Fusion Design)
 
-> **版本**: v1.1
-> **更新日期**: 2026-08-14
-> **状态**: 核心架构已落地，细节部分过期（已标注）
+> **版本**: v1.2
+> **更新日期**: 2026-12-31
+> **状态**: 核心架构已落地，VulnScanner Phase 1 已接入（2026-12-31）
 
 ---
 
@@ -11,6 +11,7 @@
 | 日期 | 版本 | 变更说明 |
 |------|------|---------|
 | 2026-08-14 | v1.1 | 标注过期内容，补充实际代码状态和新扫描器（DirScanner/API Scanner）接入信息 |
+| 2026-12-31 | v1.2 | VulnScanner Phase 1 已接入（Web → Vuln → Brute）；更新 Phase 2a、ServiceDispatcher 字段与优先级控制说明 |
 
 ---
 
@@ -143,8 +144,8 @@ func (d *ServiceDispatcher) Dispatch(ctx context.Context, pCtx *PipelineContext)
 ```
 
 **Phase 2a (dispatchHighPriority)**:
-- **Web Scan**: `shouldScanWeb()` 检查是否有 HTTP/HTTPS 服务 → 触发 WebScanner
-- **Vuln Scan**: ~~Placeholder~~ 代码中标记 `// TODO: 调用真实的 Vuln Scanner`（未实现）
+- **Web Scan**: `shouldScanWeb()` 检查是否有 HTTP/HTTPS 服务 → 触发 WebScanner（已实现，阻塞等待完成）
+- **Vuln Scan**: `runVulnScan()` 使用 `vuln.VulnScanner`（Nuclei 外部二进制封装，Phase 5.2 已实现，2026-12-31）：目标取 `WebResults.URL`（无则回退 Web 类服务 URL）；tags 默认由 `WebResult.TechStack` 推导（`--vuln-tags` 覆盖、`--auto-tags` 开关）；`--no-vuln` 关闭；nuclei 缺失告警跳过
 
 **Phase 2b (dispatchLowPriority)**:
 - **Brute Force**: 检查 `EnableBrute` 开关 → 遍历支持协议列表 → 触发 BruteScanner
@@ -172,6 +173,7 @@ type ServiceDispatcher struct {
     strategy DispatchStrategy
     bruteScanner *brute.BruteScanner
     webScanner   *web.WebScanner
+    vulnScanner  *vuln.VulnScanner
     opts         *options.ScanRunOptions
 }
 ```
@@ -185,10 +187,10 @@ type ServiceDispatcher struct {
 **实际实现方案** (已落地):
 
 `ServiceDispatcher.Dispatch()` 分为 **Phase 2a (Web/Vuln)** 和 **Phase 2b (Brute)**：
-- 先启动 Web/Vuln 任务（高优先级），使用 `WaitGroup` 等待完成
-- 再启动 Brute 任务（低优先级）
+- 高优先级内：先执行 Web（阻塞等待，其内部并发各端口），再执行 Vuln（使用 WebResults 的 URL/TechStack）——即 **Web → Vuln** 顺序
+- 高优先级完成后才启动 Brute（低优先级）
 
-**实现**: 方案 A (简单) - Parallel Web/Vuln → Wait → Parallel Brute
+**实现（2026-12-31 更新）**：Serial Web → Vuln → Wait → Brute（VulnScanner Phase 1 已接入；`--no-vuln` 可关闭 Vuln）
 
 ```go
 // dispatchHighPriority 中：

@@ -9,7 +9,6 @@ package dict
 import (
 	"bufio"
 	"embed"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +44,7 @@ func LoadBuiltinWordlist() ([]string, error) {
 func loadExternalWordlist(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, err
 	}
 	defer f.Close()
 

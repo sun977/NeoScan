@@ -62,6 +62,7 @@ type DNSQuerier interface {
 - 跳过内置字典：`--no-builtin`，仅使用 `-w` 指定的外部字典。
 - 运行时自定义规则目录：`rules/subdomain/custom/*.txt`（CWD 多路径 fallback + `NEOSCAN_RULES_DIR` 环境变量，与 DirScanner 的 `rules/dir/custom` 机制一致）。
 - 字典条目处理：去空白、转小写、忽略空行与 `#` 注释行、去重；条目上限 500,000（与 DirScanner 一致）。
+- 错误处理（2026-12-31 修复）：`-w/--wordlists` 显式指定的文件无法读取时，`dict.New` 返回明确错误（含路径），不再仅告警继续；字典最终 0 条时扫描器返回明确错误（提示使用 `-w/--wordlists` 或启用内置字典），不再误报“未发现扫描结果”；字典初始化在泛解析探测之前，失败快速返回。
 
 ### 2.3 并发模型
 **方案**：Worker 池 + Dictionary 队列（与 DirScanner 完全一致）。

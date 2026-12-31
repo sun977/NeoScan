@@ -1,6 +1,7 @@
 package dict
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -74,11 +75,13 @@ func New(opts Options) (*Dictionary, error) {
 	}
 
 	// 2. 用户额外指定的字典文件（追加）
+	// 用户显式通过 -w/--wordlists 指定的文件读取失败时必须报错（fail fast），
+	// 不能仅记录日志后继续——否则在 --no-builtin 场景下会静默变成空字典，
+	// 最终只输出"未发现扫描结果"，掩盖真实原因。
 	for _, wlPath := range opts.Wordlists {
 		lines, err := loadExternalWordlist(wlPath)
 		if err != nil {
-			logger.Warnf("[SubdomainDict] Failed to load wordlist %s: %v", wlPath, err)
-			continue
+			return nil, fmt.Errorf("load wordlist %q: %w", wlPath, err)
 		}
 		add(lines)
 	}

@@ -471,3 +471,43 @@ func TestSubdomainScanner_Run_InvalidTarget(t *testing.T) {
 		t.Fatal("IP as target should return error")
 	}
 }
+
+func TestSubdomainScanner_MissingWordlistReturnsError(t *testing.T) {
+	t.Setenv("NEOSCAN_RULES_DIR", t.TempDir())
+	missing := filepath.Join(t.TempDir(), "missing.txt")
+	s := newTestScanner(&fakeDNS{})
+	task := model.NewTask(model.TaskTypeSubdomain, "example.com")
+	task.ID = "task-missing"
+	task.Params = map[string]interface{}{
+		"skip_builtin": true,
+		"wordlists":    missing,
+		"threads":      1,
+		"timeout":      1,
+		"retries":      0,
+		"progress":     false,
+	}
+	if _, err := s.Run(context.Background(), task); err == nil {
+		t.Fatal("missing user wordlist should return error instead of empty results")
+	} else if !strings.Contains(err.Error(), missing) {
+		t.Fatalf("error %q should mention the missing path %q", err.Error(), missing)
+	}
+}
+
+func TestSubdomainScanner_EmptyDictionaryReturnsError(t *testing.T) {
+	t.Setenv("NEOSCAN_RULES_DIR", t.TempDir())
+	s := newTestScanner(&fakeDNS{})
+	task := model.NewTask(model.TaskTypeSubdomain, "example.com")
+	task.ID = "task-empty"
+	task.Params = map[string]interface{}{
+		"skip_builtin": true,
+		"threads":      1,
+		"timeout":      1,
+		"retries":      0,
+		"progress":     false,
+	}
+	if _, err := s.Run(context.Background(), task); err == nil {
+		t.Fatal("empty dictionary should return error instead of empty results")
+	} else if !strings.Contains(err.Error(), "dictionary is empty") {
+		t.Fatalf("error %q should mention empty dictionary", err.Error())
+	}
+}

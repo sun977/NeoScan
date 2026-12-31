@@ -102,6 +102,19 @@ func (s *SubdomainScanner) Run(ctx context.Context, task *model.Task) (results [
 		return nil, err
 	}
 
+	// 字典初始化提前到泛解析探测之前：字典加载失败/为空时快速返回，
+	// 避免先浪费 3 次 DNS 探测再报错。
+	dictionary, err := dict.New(dict.Options{
+		Wordlists:   opts.Wordlists,
+		SkipBuiltin: opts.SkipBuiltin,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if dictionary.Total() == 0 {
+		return nil, fmt.Errorf("subdomain dictionary is empty: provide wordlists via -w/--wordlists or enable the builtin dictionary")
+	}
+
 	resolver := s.newResolver(engine.ResolverConfig{
 		Timeout: opts.Timeout,
 		Retries: opts.Retries,
@@ -111,14 +124,6 @@ func (s *SubdomainScanner) Run(ctx context.Context, task *model.Task) (results [
 	// 泛解析检测必须在 worker 启动前完成；探测失败（网络不可用/DNS 异常）时
 	// detected=false，自动降级为不启用泛解析过滤。
 	wildcard := detectWildcard(ctx, resolver, domain, opts.Timeout)
-
-	dictionary, err := dict.New(dict.Options{
-		Wordlists:   opts.Wordlists,
-		SkipBuiltin: opts.SkipBuiltin,
-	})
-	if err != nil {
-		return nil, err
-	}
 
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

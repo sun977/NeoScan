@@ -89,6 +89,18 @@ func TestDictionary_SkipBuiltin(t *testing.T) {
 	}
 }
 
+func TestDictionary_MissingExternalWordlistReturnsError(t *testing.T) {
+	t.Setenv("NEOSCAN_RULES_DIR", t.TempDir())
+	missing := filepath.Join(t.TempDir(), "missing.txt")
+	_, err := New(Options{Wordlists: []string{missing}, SkipBuiltin: true})
+	if err == nil {
+		t.Fatal("missing user wordlist should return error")
+	}
+	if !strings.Contains(err.Error(), missing) {
+		t.Fatalf("error %q should mention the missing path %q", err.Error(), missing)
+	}
+}
+
 func TestDictionary_BuiltinPlusExternal(t *testing.T) {
 	t.Setenv("NEOSCAN_RULES_DIR", t.TempDir())
 	wl := writeTemp(t, "custom-prefix-xyz\n")

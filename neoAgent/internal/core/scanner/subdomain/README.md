@@ -32,6 +32,7 @@ internal/core/scanner/subdomain/
 - **CNAME**：`LookupCNAME` 无记录时返回查询域名本身，规范化后不同才写入。
 - **连续超时熔断**：默认连续 20 次超时取消扫描、保留已产出结果；task 参数 `circuit_breaker` 可调，0 禁用。
 - **并发**：`--threads` Worker 数（默认 10）+ `AdaptiveLimiter`（初始 10/最小 2/最大 2000）。
+- **错误处理**：`-w/--wordlists` 指定的文件不存在/不可读时直接返回错误（含路径，exit=1）；`--no-builtin` 且无有效字典（0 条）时返回“dictionary is empty”错误提示，不再输出误导性的“未发现扫描结果”；字典初始化在泛解析探测之前，失败快速返回。
 - **输出**：结果按子域名排序；`SubdomainResult` 实现 `reporter.TabularData`，
   CLI 表格显示 `Subdomain | IP | CNAME | Wildcard`（IP 列 IPv4 在前、IPv6 在后合并）；
   支持全局 `--oj`（JSON）与 `--oc`（CSV）。

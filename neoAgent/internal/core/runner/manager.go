@@ -75,6 +75,13 @@ func NewRunnerManager() *RunnerManager {
 	VulnScanner := factory.NewVulnScanner()
 	m.Register(VulnScanner)
 
+	// 注册 ProxyScanScanner（目标代理服务探测扫描，独立功能，不接入 scan run/pipeline）。
+	// 注册后 SupportedTaskTypes() 自动包含 proxy_scan，TaskSupportFor 自动上报 proxyScan，
+	// Master 才能知道 Agent 具备该能力。当前 Run 仍为占位实现（返回明确未实现错误），
+	// 待确认/验证逻辑实现后替换，不影响本注册与能力上报。
+	ProxyScanScanner := factory.NewProxyScanScanner()
+	m.Register(ProxyScanScanner)
+
 	return m
 }
 

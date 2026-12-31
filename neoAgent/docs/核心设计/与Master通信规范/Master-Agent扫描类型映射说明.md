@@ -1,5 +1,7 @@
 # Master-Agent 扫描类型映射说明
 
+> **Master 接口声明**：Master 侧 API/接口规范尚未定稿，后续将统一重新制定；本文涉及的 Master 任务字段、参数、下发/上报格式、ETL 映射等以届时统一规范为准，当前仅记录现状/提案。
+
 本文档详细说明了 Master 定义的**业务扫描场景 (Intent)** 如何映射到 Agent 的**原子执行能力 (Capability)**。
 
 > 更新（2026-12-31）：已与 `internal/service/adapter/task_to_core.go` 及 `task_support.go` 对齐；POC 脚本扫描独立为 `TaskTypePocScan`（`poc_scan`），VulnScanner（Nuclei）为 `TaskTypeVulnScan`。
@@ -24,13 +26,13 @@ Agent 遵循 KISS 原则，只提供最基础的原子能力，通过参数组�
 | **`apiScan`**<br>(API扫描) | `api_scan` | `crawl`<br>`crawl_depth` | 独立的 API 接口扫描（JS 接口提取等），不再借道 web_scan，见 docs/爬虫/web扫描模块重构文档.md |
 | **`dirScan`**<br>(目录扫描) | `dir_scan` | `dict: "common.txt"` | 目录爆破 |
 | **`subDomainScan`**<br>(子域名扫描) | `subdomain` | `mode: "brute"` | 子域名枚举 |
-| **`proxyScan`**<br>(代理探测) | `proxy_scan` | `proxy_ports`/`threads`/`timeout`/`proxy_types`/`test_url`（占位参数） | 目标代理服务探测扫描（独立 `TaskTypeProxyScan`，与启动代理服务的 `proxy` 区分）；**当前仅骨架占位（未注册 Runner/不上报能力）**，发现/验证逻辑待方案评审后实现 |
+| **`proxyScan`**<br>(代理探测) | `proxy_scan` | 候选输入（上游已筛出的 `ip:port` 列表）：`Task.Target`/`targets`/`candidates`；`threads`/`timeout`/`proxy_types`/`echo_url`（设计 v1.4，Master 字段待统一规划） | 独立 `TaskTypeProxyScan`（与启动代理服务的 `proxy` 区分）；**独立的「疑似代理地址确认/验证」功能**：输入为上游已处理的候选列表，只做确认，不做端口/资产发现，**不接入 `scan run`/pipeline**；当前仅骨架占位，**已注册 Runner 并向 Master 上报 `proxyScan` 能力**（Run 返回明确未实现错误）；**M2/M4 暂缓（2027-01-01 约定，等 Master 端接口/echo/ETL 配合）**；当前 CLI 仍是 `--target/--ports` 形态，M2 恢复后改为候选输入；**Master 侧接口待统一规划**；**Master 在 M2 完成前暂不派发 `proxyScan` 任务** |
 | **`fileScan`**<br>(文件扫描) | —（当前不支持） | — | `task_to_core.go` 明确返回 `unsupported task type: fileScan` |
 | **`otherScan`**<br>(其他扫描) | —（当前不支持） | — | `task_to_core.go` 明确返回 `unsupported task type: otherScan` |
 
 ## 特殊说明：代理服务 (Proxy)
 - **Agent 端 `TaskTypeProxy`**: 指的是 Agent **自身启动一个代理服务**（如 Socks5 Server），供 Master 或其他节点作为跳板使用。
-- **Master 端 `AgentScanTypeProxyScan`**: 指的是 **扫描目标主机是否开放了代理服务**。当前 Agent `task_to_core.go` 映射到独立 `TaskTypeProxyScan`（`proxy_scan`）；但 `ProxyScanScanner` 仅为占位骨架（`Run` 返回未实现错误）、**未注册 RunnerManager → 不上报 `proxyScan`**，待发现/验证逻辑实现后注册才会启用。
+- **Master 端 `AgentScanTypeProxyScan`**: 指的是 **对上游已筛出的“疑似代理地址”做确认/验证**（独立功能，不是 `scan run` 的组成部分，也不负责端口/资产发现）。当前 Agent `task_to_core.go` 映射到独立 `TaskTypeProxyScan`（`proxy_scan`）；`ProxyScanScanner` 已注册到 `RunnerManager`、**自动上报 `proxyScan` 能力**（2027-01-01 按用户纠正）；当前仅为占位骨架（`Run` 返回明确未实现错误）；**M2 暂缓（2027-01-01 约定，等 Master 端配合：接口规范统一、echo 服务、结果/ETL/资产表联调），当前保留占位**；Master 在 M2 完成前暂不派发 `proxyScan` 任务。
 
 ## 能力上报（TaskSupport）
 
@@ -38,7 +40,7 @@ Agent 遵循 KISS 原则，只提供最基础的原子能力，通过参数组�
 - 当前已注册：`apiScan, dirScan, fastPortScan, fullPortScan, ipAliveScan, passScan, serviceScan, subDomainScan, vulnScan, webScan`；
 - `os_scan` 因 Master 无 `osScan` scan_type 不上报；
 - `pocScan` 暂缓（已留口子）：仅在后续 `PocScanner` 注册后才会上报；只注册 VulnScanner 时不会上报。
-- `proxyScan` 映射已存在（`TaskTypeProxyScan → proxyScan`），但 `ProxyScanScanner` 仅为占位骨架、未注册 RunnerManager，因此当前不会上报；待逻辑实现并注册后才会上报。
+- `proxyScan` 映射已存在（`TaskTypeProxyScan → proxyScan`）；`ProxyScanScanner` 已注册到 `RunnerManager` 并自动上报 `proxyScan`（当前 Run 仍为占位、返回未实现错误，确认/验证逻辑实现后替换即可）。输入候选由上游/调用方提供（Agent 内部按设计 v1.4 的候选列表实现；**M2 暂缓等 Master 端配合**；Master 任务字段/格式待统一规划）。
 
 ## 任务转换逻辑 (Task Compiler)
 Master 在下发任务前，需要经过一个 `Compiler` 层：

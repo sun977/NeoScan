@@ -1,13 +1,14 @@
 // Package proxy_scan 实现「目标主机代理服务发现/验证扫描」（proxy_scan）的独立能力骨架。
 //
 // 与 TaskTypeProxy（Agent 自身启动 SOCKS5/HTTP 代理或端口转发服务）不同：
-// proxy_scan 是「对目标做开放/违规代理发现扫描」的能力，对应 Master 的 proxyScan。
+// proxy_scan 是「对上游已筛出的疑似代理地址候选做确认/验证」的能力，对应 Master 的 proxyScan。
 //
-// 当前阶段：仅搭建独立能力骨架并保留占位符，具体代理发现/验证/匿名性判定逻辑
+// 当前阶段：仅搭建独立能力骨架并保留占位符，具体代理确认/验证/匿名性判定逻辑
 // 待方案讨论确认后实现（设计提案见 docs/原子模块设计/代理扫描设计/ProxyScan模块设计文档.md）。
 // 在此之前：
 //   - Run 返回明确“未实现”错误（绝不假装成功）；
-//   - 不注册到 RunnerManager → 不会向 Master 上报 proxyScan 能力（避免派来无法执行的任务）。
+//   - 已注册到 RunnerManager → 会向 Master 上报 proxyScan 能力（独立功能，不接入 scan run/pipeline）；
+//     因此在确认/验证逻辑实现前，Master 下发该任务会在执行时收到明确“未实现”错误。
 //
 // 依赖本包自身实现，不与其他扫描器共享内部实现（原子扫描器隔离原则）。
 package proxy_scan

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"neoagent/internal/core/model"
+	"neoagent/internal/core/runner"
 )
 
 // TestTaskSupportFor_EachCoreType 验证 Core -> Master 的 TaskSupport 映射。
@@ -44,19 +45,8 @@ func TestTaskSupportFor_EachCoreType(t *testing.T) {
 // TestTaskSupportFor_RegisteredRunners 验证由 RunnerManager 当前注册的 Runner 集合
 // 派生出的上报列表包含所有已落地扫描器的 Master 名称。
 func TestTaskSupportFor_RegisteredRunners(t *testing.T) {
-	// 与 runner.NewRunnerManager 当前注册的 Runner 一一对应
-	registered := []model.TaskType{
-		model.TaskTypeBrute,
-		model.TaskTypeIpAliveScan,
-		model.TaskTypePortScan,
-		model.TaskTypeServiceScan,
-		model.TaskTypeOsScan,
-		model.TaskTypeWebScan,
-		model.TaskTypeApiScan,
-		model.TaskTypeDirScan,
-		model.TaskTypeSubdomain,
-		model.TaskTypeVulnScan,
-	}
+	// 直接使用 RunnerManager 实际注册的 Runner 集合，避免手工清单与注册处脱节。
+	registered := runner.NewRunnerManager().SupportedTaskTypes()
 	want := []string{
 		"apiScan",
 		"dirScan",
@@ -64,6 +54,7 @@ func TestTaskSupportFor_RegisteredRunners(t *testing.T) {
 		"fullPortScan",
 		"ipAliveScan",
 		"passScan",
+		"proxyScan",
 		"serviceScan",
 		"subDomainScan",
 		"vulnScan",

@@ -46,6 +46,7 @@ func TestNewRunnerManager_RegistersExpectedTaskTypes(t *testing.T) {
 		model.TaskTypeIpAliveScan,
 		model.TaskTypeOsScan,
 		model.TaskTypePortScan,
+		model.TaskTypeProxyScan,
 		model.TaskTypeServiceScan,
 		model.TaskTypeSubdomain,
 		model.TaskTypeVulnScan,

@@ -243,10 +243,11 @@ NEOSCAN_REDIS_PASSWORD=your_password
 - **字典攻击**: 内置和自定义字典
 - **智能爆破**: 基于目标特征的密码生成
 
-### 代理服务探测扫描（proxy_scan，占位未实现）
-> 这是「扫描目标是否运行开放/违规代理」，对应 Master 的 `proxyScan`；与顶层 `neoAgent proxy` 命令（Agent 自身启动 SOCKS5/HTTP 代理/端口转发服务，TaskTypeProxy，当前也仅占位）**不是同一能力**。
-- **现状**：已建独立能力骨架（`TaskTypeProxyScan` / `scan proxy_scan` CLI / options / task_to_core 与 task_support 映射 / 占位 Scanner）。发现、验证与匿名性测试逻辑**尚未实现**，执行返回明确未实现错误；未注册 RunnerManager，**不会向 Master 上报 `proxyScan`**。
-- **规划**：代理发现（HTTP/HTTPS/SOCKS4/SOCKS5）、可用性验证、匿名性测试；实现方式提案见 `docs/原子模块设计/代理扫描设计/ProxyScan模块设计文档.md`（待评审）
+### 代理服务探测扫描（proxy_scan，独立功能·占位未实现）
+> 这是**独立的「疑似代理地址确认/验证」功能**，对应 Master 的 `proxyScan`；与顶层 `neoAgent proxy` 命令（Agent 自身启动 SOCKS5/HTTP 代理/端口转发服务，TaskTypeProxy，当前也仅占位）**不是同一能力**。
+- **定位**：输入是上游已处理好的“疑似代理地址”候选列表（`ip:port`，可选协议提示），只做确认/验证；**不接入 `scan run`/整体扫描流程，不做端口发现或资产发现，不自动触发**。
+- **现状**：已建独立能力骨架（`TaskTypeProxyScan` / `scan proxy_scan` CLI / options / task_to_core 与 task_support 映射 / 占位 Scanner）；**已注册 RunnerManager 并自动向 Master 上报 `proxyScan` 能力**（2027-01-01 更正：不接入 `scan run` 不等于不注册/不上报）。确认/验证逻辑**尚未实现**，执行返回明确未实现错误（不会假装成功）。**M2 暂缓（2027-01-01 约定）：等 Master 端配合（接口规范统一、echo 服务、结果/ETL/资产表联调）；当前保留占位，Master 在 M2 完成前暂不派发 `proxyScan` 任务**；不接入 `scan run`/pipeline。当前骨架仍是早期的 `--target + --ports` 形态，M2 恢复后再改为候选输入（见设计 v1.4）；**Master 侧 echo/任务接口待统一规划**。
+- **规划**：对候选做 HTTP/HTTPS（CONNECT）/SOCKS4/SOCKS5 协议握手，经代理访问 echo 服务并与直连出口 IP 对比完成确认；匿名性测试留作 Phase 2；设计见 `docs/原子模块设计/代理扫描设计/ProxyScan模块设计文档.md` v1.4（待评审）；**Master 接口规范尚未定稿、后续统一重新制定**，设计文档中涉及 Master 的接口路径/字段/配置均为示意
 
 ## 插件系统
 

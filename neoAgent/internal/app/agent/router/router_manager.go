@@ -39,9 +39,6 @@ type RouterConfig struct {
 
 // MiddlewareConfig 中间件配置
 type MiddlewareConfig struct {
-	// 认证中间件配置
-	Auth *middleware.AuthConfig `json:"auth"`
-
 	// 日志中间件配置
 	Logging *middleware.LoggingConfig `json:"logging"`
 
@@ -59,7 +56,6 @@ type Router struct {
 	logger *logger.LoggerManager
 
 	// 中间件
-	authMiddleware      *middleware.AuthMiddleware
 	loggingMiddleware   *middleware.LoggingMiddleware
 	corsMiddleware      *middleware.CORSMiddleware
 	rateLimitMiddleware *middleware.RateLimitMiddleware
@@ -118,10 +114,6 @@ func (r *Router) initMiddleware() {
 	// 2. 日志中间件
 	// 3. CORS中间件
 	// 4. 限流中间件
-
-	if r.config.MiddlewareConfig.Auth != nil {
-		r.authMiddleware = middleware.NewAuthMiddleware(r.config.MiddlewareConfig.Auth)
-	}
 
 	if r.config.MiddlewareConfig.Logging != nil {
 		r.loggingMiddleware = middleware.NewLoggingMiddleware(r.config.MiddlewareConfig.Logging)
@@ -211,11 +203,6 @@ func (r *Router) UpdateConfig(config *RouterConfig) error {
 	}
 
 	r.config = config
-
-	// 更新中间件配置
-	if r.authMiddleware != nil && config.MiddlewareConfig.Auth != nil {
-		r.authMiddleware.UpdateConfig(config.MiddlewareConfig.Auth)
-	}
 
 	if r.loggingMiddleware != nil && config.MiddlewareConfig.Logging != nil {
 		r.loggingMiddleware.UpdateConfig(config.MiddlewareConfig.Logging)

@@ -45,24 +45,6 @@ func SetupServer(cfg *config.Config, taskService task.AgentTaskService) *ServerM
 func createMiddlewareConfig(cfg *config.Config) *router.MiddlewareConfig {
 	middlewareConfig := &router.MiddlewareConfig{}
 
-	// 检查并设置认证中间件配置
-	if cfg.Middleware != nil && cfg.Middleware.Auth != nil {
-		middlewareConfig.Auth = &middleware.AuthConfig{
-			APIKey:       "", // 从环境变量或配置文件中获取
-			APIKeyHeader: "X-API-Key",
-			AuthMethod:   cfg.Middleware.Auth.AuthMethod,
-			WhitelistIPs: cfg.Middleware.Auth.WhitelistIPs,
-			SkipPaths:    cfg.Middleware.Auth.SkipPaths,
-		}
-	} else {
-		// 默认认证配置
-		middlewareConfig.Auth = &middleware.AuthConfig{
-			APIKeyHeader: "X-API-Key",
-			AuthMethod:   "api_key",
-			SkipPaths:    []string{"/health", "/ping", "/metrics"},
-		}
-	}
-
 	// 检查并设置日志中间件配置
 	if cfg.Middleware != nil && cfg.Middleware.Logging != nil {
 		middlewareConfig.Logging = &middleware.LoggingConfig{

@@ -13,6 +13,8 @@ app:
 # 服务器配置 Master 端口 8123 Agent 端口 8321
 server:
   host: "0.0.0.0"
+  # 对外可达地址（Master 访问 Agent 用；监听地址与上报地址分离）
+  advertise_host: ""
   port: 8321
   api_version: "v1"
   prefix: "/api"
@@ -91,9 +93,18 @@ agent:
     memory_limit: 1024
     disk_limit: 10240
 
+# Agent 入站 API 鉴权（Task API 等；独立于 Agent→Master 注册 token）
+# 不配置 keys 时 Task API 返回 503（提示未配置入站鉴权），不会匿名放行
+inbound_auth:
+  mode: "api_key"              # 当前仅支持 api_key
+  header: "X-API-Key"          # 只支持单一 Header 入口，默认 X-API-Key
+  keys: []                     # 示例：- id: master / key: "<随机密钥>" / scopes: ["task:read","task:control"]
+  whitelist_ips: []            # 支持单 IP / CIDR / IPv6；为空表示不按来源 IP 限制
+  skip_paths: []               # 仅安全匹配非 Task 路径；Task API 不会被跳过
+
 # 中间件配置
 middleware:
-  # 认证中间件
+  # 认证中间件（历史配置，已停用；Task API 入站鉴权见顶层 inbound_auth）
   auth:
     auth_method: "none"
     api_key: ""

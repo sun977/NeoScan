@@ -1,0 +1,857 @@
+openapi: 3.0.3
+info:
+  title: NeoAgent 入站 Task API
+  version: 1.0.0
+  description: |
+    NeoAgent 提供给 Master/运维的入站任务状态与管理 API。
+
+    **鉴权**
+    - 使用独立入站 API Key：请求头 `X-API-Key`（原始值，无 `Bearer ` 前缀）。
+    - 不复用 Agent→Master 的注册 token；当前不支持 JWT/mTLS。
+    - 所需 scope：只读接口 `task:read`；控制接口 `task:control`。
+    - 未配置 `inbound_auth` 时返回 HTTP 503（message: 未配置入站鉴权）。
+
+    **当前实现状态**
+    - 真实实现：`GET /api/v1/task/list`、`GET /api/v1/task/{id}`、`GET /api/v1/task/{id}/status`、`POST /api/v1/task/stop`、`POST /api/v1/task/cancel`。
+    - 未实现能力（保留路由）：返回 HTTP 501，message 标注“待实现（暂未实现）”。
+    - `result` / `logs` / `progress` 本轮统一返回 501；Agent 不保存本地结果/日志。
+    - Task 状态来自 Agent 当前进程的有限内存缓存（默认最多 256 条、终态 TTL 1h）；不保存结果/日志；Master 仍以自己落库的状态为主。
+
+    **备注**
+    - 本轮未启用 TLS/mTLS（仅建议受信管理网络/本机调试）；正式上线前必须启用 HTTPS。
+    - `stop`/`cancel` 的 `task_id` 通过请求体 `{"task_id":"..."}` 或 query `?task_id=...` 传入（当前路由没有路径 task_id）。
+    - 响应统一为 `{code,status,message,data?,error?}`，HTTP 状态码与 `code` 一致。
+servers:
+  - url: http://127.0.0.1:8321
+    description: 本地 Agent 默认地址（本阶段未启用 TLS）
+security:
+  - ApiKeyAuth: []
+tags:
+  - name: Task Read
+    description: 只读查询接口（需要 scope：task:read）
+  - name: Task Control
+    description: 控制类接口（需要 scope：task:control）
+  - name: Task Unimplemented
+    description: 本轮未实现的能力（保留路由，返回 501 + 待实现）
+  - name: Health
+    description: 无需鉴权的健康检查
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: 健康检查
+      description: 无需 API Key；用于检查 Agent HTTP 服务是否就绪。
+      operationId: health
+      security: []
+      responses:
+        '200':
+          $ref: '#/components/responses/HealthSuccess'
+
+  /api/v1/task/list:
+    get:
+      tags: [Task Read]
+      summary: 获取任务列表
+      description: |
+        返回当前进程内存任务态缓存中的任务（运行中及最近终态任务，不含结果/日志）。
+        支持按状态过滤与内存分页。需要 scope `task:read`。
+      operationId: getTaskList
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/StatusFilter'
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskListSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Task Read]
+      summary: 获取任务信息
+      description: 查询当前进程任务态缓存中的单个任务；任务不存在、已过期或不在本 Agent 时返回 404。需要 scope `task:read`。
+      operationId: getTask
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Task Read]
+      summary: 获取任务状态
+      description: 查询任务状态、时间与错误摘要；不存在返回 404。需要 scope `task:read`。
+      operationId: getTaskStatus
+      responses:
+        '200':
+          $ref: '#/components/responses/TaskStatusSuccess'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/{id}/progress:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Task Unimplemented]
+      summary: 获取任务进度（未实现）
+      description: 本轮返回 501 + 待实现；需要 scope `task:read`。
+      operationId: getTaskProgress
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/{id}/result:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Task Unimplemented]
+      summary: 获取任务结果（未实现）
+      description: 本轮返回 501 + 待实现；Agent 不保存本地结果，请从 Master 查询。需要 scope `task:read`。
+      operationId: getTaskResult
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/{id}/logs:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Task Unimplemented]
+      summary: 获取任务日志（未实现）
+      description: 本轮返回 501 + 待实现；Agent 不保存本地任务日志。需要 scope `task:read`。
+      operationId: getTaskLogs
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/stop:
+    post:
+      tags: [Task Control]
+      summary: 停止任务
+      description: |
+        向运行中的任务发送停止（取消）信号。需要 scope `task:control`。
+        现有路由不带路径 task_id，请通过 JSON body 或 query 传 `task_id`。
+      operationId: stopTask
+      parameters:
+        - $ref: '#/components/parameters/TaskIdQuery'
+      requestBody:
+        required: false
+        description: 与 query `task_id` 二选一；至少提供一个。
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskIDRequest'
+            example:
+              task_id: task-123
+      responses:
+        '200':
+          $ref: '#/components/responses/StopSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/cancel:
+    post:
+      tags: [Task Control]
+      summary: 取消任务
+      description: |
+        当前与 stop 语义相同（向运行中的任务发送取消信号）。需要 scope `task:control`。
+        `task_id` 通过 JSON body 或 query 提供。
+      operationId: cancelTask
+      parameters:
+        - $ref: '#/components/parameters/TaskIdQuery'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskIDRequest'
+            example:
+              task_id: task-123
+      responses:
+        '200':
+          $ref: '#/components/responses/CancelSuccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/create:
+    post:
+      tags: [Task Unimplemented]
+      summary: 创建任务（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:control`。Agent 当前只接受 Master 下发任务。
+      operationId: createTask
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/start:
+    post:
+      tags: [Task Unimplemented]
+      summary: 启动任务（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:control`。
+      operationId: startTask
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/pause:
+    post:
+      tags: [Task Unimplemented]
+      summary: 暂停任务（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:control`。
+      operationId: pauseTask
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/resume:
+    post:
+      tags: [Task Unimplemented]
+      summary: 恢复任务（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:control`。
+      operationId: resumeTask
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/{id}/config:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    put:
+      tags: [Task Unimplemented]
+      summary: 更新任务配置（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:control`。
+      operationId: updateTaskConfig
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/{id}/priority:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    put:
+      tags: [Task Unimplemented]
+      summary: 更新任务优先级（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:control`。
+      operationId: updateTaskPriority
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/queue:
+    get:
+      tags: [Task Unimplemented]
+      summary: 获取任务队列（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:read`。
+      operationId: getTaskQueue
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/queue/clear:
+    post:
+      tags: [Task Unimplemented]
+      summary: 清空任务队列（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:control`。
+      operationId: clearTaskQueue
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/stats:
+    get:
+      tags: [Task Unimplemented]
+      summary: 获取任务统计（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:read`。
+      operationId: getTaskStats
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/task/metrics:
+    get:
+      tags: [Task Unimplemented]
+      summary: 获取任务指标（未实现）
+      description: 保留路由，返回 501 + 待实现；需要 scope `task:read`。
+      operationId: getTaskMetrics
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Agent 入站独立 API Key（原始值，无 Bearer 前缀）；在 Postman 的 Authorization/API Key 中配置或直接添加 X-API-Key 请求头。
+
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      description: 任务 ID
+      schema:
+        type: string
+      example: task-123
+    TaskIdQuery:
+      name: task_id
+      in: query
+      required: false
+      description: 任务 ID（与 JSON body 中的 task_id 二选一）
+      schema:
+        type: string
+      example: task-123
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 页码（从 1 开始）
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      required: false
+      description: 每页数量
+      schema:
+        type: integer
+        minimum: 1
+        default: 10
+    StatusFilter:
+      name: status
+      in: query
+      required: false
+      description: 任务状态过滤；可选 running / completed / failed / cancelled
+      schema:
+        type: string
+      example: running
+
+  schemas:
+    APIResponse:
+      type: object
+      description: 统一响应包装；成功时 status=success，失败时 status=failed 且 code 与 HTTP 状态码一致。
+      required: [code, status, message]
+      properties:
+        code:
+          type: integer
+          example: 200
+        status:
+          type: string
+          enum: [success, failed]
+          example: success
+        message:
+          type: string
+          example: 任务列表获取成功
+        data:
+          nullable: true
+          description: 成功响应数据（结构见各接口）
+        error:
+          type: string
+          description: 错误详情（可选）
+
+    TaskIDRequest:
+      type: object
+      required: [task_id]
+      properties:
+        task_id:
+          type: string
+          description: 任务 ID
+          example: task-123
+
+    Task:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+          example: task-123
+        name:
+          type: string
+        type:
+          type: string
+          description: 任务类型（来自 Master 的 TaskType/ToolName）
+          example: dir_scan
+        status:
+          type: string
+          enum: [running, completed, failed, cancelled]
+        priority:
+          type: integer
+          example: 0
+        config:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        error_msg:
+          type: string
+
+    TaskListData:
+      type: object
+      required: [tasks, pagination, filter]
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+        pagination:
+          type: object
+          properties:
+            page:
+              type: integer
+              example: 1
+            size:
+              type: integer
+              example: 10
+            total:
+              type: integer
+              example: 0
+            total_page:
+              type: integer
+              example: 0
+        filter:
+          type: object
+          properties:
+            status:
+              type: string
+
+    TaskListResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          example: 200
+        status:
+          type: string
+          example: success
+        message:
+          type: string
+          example: 任务列表获取成功
+        data:
+          $ref: '#/components/schemas/TaskListData'
+        error:
+          type: string
+
+    TaskResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          example: 200
+        status:
+          type: string
+          example: success
+        message:
+          type: string
+          example: 任务信息获取成功
+        data:
+          $ref: '#/components/schemas/Task'
+        error:
+          type: string
+
+    TaskStatus:
+      type: object
+      properties:
+        task_id:
+          type: string
+          example: task-123
+        status:
+          type: string
+          enum: [running, completed, failed, cancelled]
+          example: running
+        progress:
+          type: integer
+          description: 当前无真实进度来源，固定为 0
+          example: 0
+        message:
+          type: string
+          example: cancelled by API
+        error_msg:
+          type: string
+          example: "Task execution failed: ..."
+        timestamp:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    TaskStatusResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          example: 200
+        status:
+          type: string
+          example: success
+        message:
+          type: string
+          example: 任务状态获取成功
+        data:
+          $ref: '#/components/schemas/TaskStatus'
+        error:
+          type: string
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: healthy
+        timestamp:
+          type: string
+        service:
+          type: string
+          example: neoAgent
+        version:
+          type: string
+          example: "1.0.0"
+
+  responses:
+    HealthSuccess:
+      description: Agent HTTP 服务就绪（无需鉴权）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/HealthResponse'
+          example:
+            status: healthy
+            timestamp: "2027-01-02 02:00:00"
+            service: neoAgent
+            version: "1.0.0"
+
+    TaskListSuccess:
+      description: 任务列表获取成功
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TaskListResponse'
+          example:
+            code: 200
+            status: success
+            message: 任务列表获取成功
+            data:
+              tasks: []
+              pagination:
+                page: 1
+                size: 10
+                total: 0
+                total_page: 0
+              filter:
+                status: ""
+
+    TaskSuccess:
+      description: 任务信息获取成功
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TaskResponse'
+          example:
+            code: 200
+            status: success
+            message: 任务信息获取成功
+            data:
+              id: task-123
+              name: ""
+              type: dir_scan
+              status: running
+              priority: 0
+              created_at: "2027-01-02T02:00:00+08:00"
+              started_at: "2027-01-02T02:00:01+08:00"
+
+    TaskStatusSuccess:
+      description: 任务状态获取成功
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TaskStatusResponse'
+          example:
+            code: 200
+            status: success
+            message: 任务状态获取成功
+            data:
+              task_id: task-123
+              status: running
+              progress: 0
+              timestamp: "2027-01-02T02:00:05+08:00"
+              started_at: "2027-01-02T02:00:01+08:00"
+
+    StopSuccess:
+      description: 停止信号已发送
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 200
+            status: success
+            message: 任务停止信号已发送
+            data:
+              task_id: task-123
+              status: stopping
+              time: "2027-01-02T02:00:06+08:00"
+
+    CancelSuccess:
+      description: 取消信号已发送
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 200
+            status: success
+            message: 任务取消信号已发送
+            data:
+              task_id: task-123
+              status: cancelling
+              time: "2027-01-02T02:00:06+08:00"
+
+    BadRequest:
+      description: 参数错误（例如缺少 task_id）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 400
+            status: failed
+            message: 任务ID不能为空
+
+    Unauthorized:
+      description: 缺少或错误的入站 API Key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 401
+            status: failed
+            message: unauthorized
+            error: missing or invalid api key
+
+    Forbidden:
+      description: 来源 IP 不允许或 API Key 缺少所需 scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          examples:
+            missing_scope:
+              summary: 缺少 scope
+              value:
+                code: 403
+                status: failed
+                message: forbidden
+                error: "missing required scope: task:control"
+            ip_not_allowed:
+              summary: 来源 IP 不在白名单
+              value:
+                code: 403
+                status: failed
+                message: 来源 IP 不允许
+                error: source IP is not allowed
+
+    NotFound:
+      description: 任务不存在、已过期或不在本 Agent 的任务态缓存中
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 404
+            status: failed
+            message: 任务不存在或已过期
+
+    Conflict:
+      description: 任务存在但不在运行中，不能 stop/cancel
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 409
+            status: failed
+            message: 停止任务失败：任务不在运行中
+            error: "task not running: task-123"
+
+    InternalError:
+      description: 内部错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 500
+            status: failed
+            message: 获取任务列表失败
+            error: internal error
+
+    NotImplemented:
+      description: 能力待实现（保留路由；message 含“待实现（暂未实现）”）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 501
+            status: failed
+            message: 创建任务 待实现（暂未实现）
+            error: not implemented
+
+    ServiceUnavailable:
+      description: 未配置入站鉴权或入站鉴权配置非法；不会匿名放行
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIResponse'
+          example:
+            code: 503
+            status: failed
+            message: 未配置入站鉴权
+            error: inbound auth is not configured

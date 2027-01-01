@@ -147,10 +147,20 @@ func (a *App) startMasterService(ctx context.Context) {
 		}
 	}
 
-	// 2. 构建注册请求
+	// 2. 解析对外可达地址（监听地址与上报地址分离；绝不把 0.0.0.0 上报给 Master）
+	advertiseHost, source, err := resolveAdvertiseHost(a.config)
+	if err != nil {
+		logger.Error("Failed to resolve Agent advertise host for registration: ", err)
+		return
+	}
+	if source != advertiseSourceConfig {
+		logger.Warnf("server.advertise_host 未配置，Agent 上报地址使用 %s（来源：%s）；建议显式配置 server.advertise_host 以确保 Master 能访问", advertiseHost, source)
+	}
+
+	// 3. 构建注册请求
 	req := &modelComm.AgentRegisterRequest{
 		Hostname:    hostInfo.Hostname,
-		IPAddress:   a.config.Server.Host, // 优先使用配置的Host，如果为空可能需要获取真实IP
+		IPAddress:   advertiseHost,
 		Port:        a.config.Server.Port,
 		Version:     a.config.Agent.Version,
 		OS:          hostInfo.OS,
@@ -165,7 +175,7 @@ func (a *App) startMasterService(ctx context.Context) {
 		TokenSecret: a.config.Master.TokenSecret,
 	}
 
-	// 3. 注册重试循环
+	// 4. 注册重试循环
 	retryCount := 0
 	maxRetries := a.config.Master.MaxReconnectAttempts
 	if maxRetries <= 0 {

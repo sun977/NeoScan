@@ -1,9 +1,9 @@
 # Agent 任务状态 API 收口与入站鉴权实施计划
 
-> 版本：**v1.0**（2027-01-02，实施计划·**已确认，未开工**）
+> 版本：**v1.1**（2027-01-02，实施计划·已确认并已实施）
 > 已确认：① 未实现能力保留路由并返回 `501` + “待实现”标注；② 轻量有界内存任务态缓存纳入本轮；③ Agent 入站鉴权使用独立 Authenticator 抽象，Phase 1 为 API Key，通过请求头 `X-API-Key` 传递（不复用注册 token，不启用 JWT 占位）；④ 当前无 CA，不做 mTLS；TLS 可后置，但无 TLS 期间仅限受信管理网络，不可信网络/正式上线前必须启用 HTTPS；⑤ 旧 `auth.go` 备份为 `auth.go.bak`（不参与编译、已写不使用原因）；原设计中的 API Key、IP 白名单（单 IP/CIDR/IPv6）、SkipPaths、未来 JWT/both 在**新中间件中保留并重新实现**（JWT/both 后续再启用）；⑥ 未配置入站鉴权时 Task API 返回 `503` 并提示“未配置入站鉴权”，启动日志告警（不匿名放行、不隐藏路由）；⑦ Monitor API `/monitor/*` 本轮不处理（后续单独评估）；⑧ 路径/响应暂时保持现状：`/api/v1/task/...` + `base.APIResponse`，待 Master 统一接口规范再调整；⑨ 未来监控/运维优先经 Master 聚合/只读网关，如需直连 Agent 使用独立只读 API Key/scope；Master 入站 Key 具备读+控制权限（控制仅限已支持的 stop/cancel），不把 Master 控制 Key 给监控工具；⑩ `result`/`logs`/`progress` 本轮统一返回 `501`，不新增 Agent 本地结果/日志存储（Master 以 Agent 上报或自己的存储为准）；⑪ 新增 `server.advertise_host`：注册 `IPAddress` 使用它，区分监听地址 `server.host`；端口仍用 `server.port`，后续需 NAT 映射再考虑 `server.advertise_port`。
 > 确认状态：§7 第 1~10 条已于 2027-01-02 全部确认；计划定稿，待实施。
-> 范围：**仅 Agent 侧**；计划已定稿，尚未开工；不改 Master。
+> 范围：**仅 Agent 侧**；计划已定稿并完成首轮实施（见 §9）；不改 Master。
 > 关联：[`Agent注册流程说明.md`](./Agent注册流程说明.md)、[`Master-Agent任务拉取与调度优化建议.md`](./Master-Agent任务拉取与调度优化建议.md)、`neoAgent/docs/开发进度.md` §0.11
 > 说明：Master 接口规范尚未统一定稿；本计划只承诺 Agent 侧行为，新的路径/字段/Master Client 待后续统一规划。本文已确认的口径按本文执行；内部包名/实现细节及未确认的 Master 侧字段在实现评审时确定。
 
@@ -117,6 +117,7 @@ Task 路由位于 [`internal/app/agent/router/task_routes.go`](../../../internal
 
 - `POST /api/v1/task/stop`；
 - `POST /api/v1/task/cancel`（可保留为 stop 的语义别名，但响应/错误一致）。
+  - 实现说明（2027-01-02）：为保持现有路径，`stop`/`cancel` 的 `task_id` 从 JSON body `{"task_id":"..."}` 或 query `?task_id=...` 读取（GET 单任务接口仍使用 `/task/:id`）。
 
 **明确不支持/不提供真实数据的接口 → 保留路由，统一返回 `501 Not Implemented`，并在响应 message/error 中明确标注“待实现/暂未实现”：**
 
@@ -223,7 +224,7 @@ inbound_auth:
 - 当前注册 `IPAddress` 用 `server.host`（默认 `0.0.0.0`），不能作为 Master 回调地址；
 - **已确认（2027-01-02）**：新增 `server.advertise_host`（值为 Master 可访问的 IP 或域名，不含端口/协议；语义区别于监听地址 `server.host`）；
 - 注册请求的 `IPAddress` 改用 `server.advertise_host`；端口继续使用 `server.port`（如后续需要 NAT/公网映射端口，再增加 `server.advertise_port`）；
-- 启动校验/告警：未配置 `server.advertise_host` 时，若 `server.host` 是具体可用的非 wildcard 地址可回退使用；若监听地址为 `0.0.0.0`/`::` 则必须告警/报错，**禁止把 `0.0.0.0` 上报给 Master**；生产环境不要上报回环/未指定地址；
+- 启动校验/告警：未配置 `server.advertise_host` 时，若 `server.host` 是具体可用的非 wildcard 地址可回退使用；若监听地址为 `0.0.0.0`/`::` 则自动检测本机非回环地址并记录告警（检测失败则报错/不注册），**禁止把 `0.0.0.0` 上报给 Master**；生产环境拒绝回环/未指定地址；
 - 若 Agent 在内网且 Master 无法直连（NAT/防火墙），Task API 直接调用不可行，需要网络打通或后续采用 Agent 主动上报/长连接；本计划不解决网络基础设施。
 
 #### 3.5.2 TLS
@@ -378,3 +379,39 @@ inbound_auth:
   - [`internal/model/base/response.go`](../../../internal/model/base/response.go)
   - [`configs/config.yaml`](../../../configs/config.yaml)
 - 开发进度：`neoAgent/docs/开发进度.md` §0.11
+
+---
+
+## 9. 实施记录（2027-01-02）
+
+**状态：首轮实现完成，已通过相关测试/静态检查。**
+
+### 9.1 已完成
+
+- 配置：`ServerConfig.AdvertiseHost`（`server.advertise_host`）、顶层 `inbound_auth` 配置结构（mode/header/keys/scopes/whitelist_ips/skip_paths）及 `configs/config.yaml` 示例；
+- 鉴权：新增 `internal/app/agent/auth`（`Authenticator`、`APIKeyAuthenticator`、`task:read`/`task:control` scope）；Key 以 SHA-256 摘要内存保存、常量时间比较；仅读取 `X-API-Key`（Header 可配置，默认 `X-API-Key`，不提供 Authorization/JWT 入口）；
+- 中间件：新增 `internal/app/agent/middleware/inbound_auth.go`；未配置/非法配置 → 503 + “未配置入站鉴权” + 启动告警；缺/错 Key → 401；scope 不足 → 403；IP 白名单支持单 IP/CIDR/IPv6 且使用 TCP 对端地址（不信任 X-Forwarded-For）；SkipPaths 精确/目录段匹配且 Task 路由不可被跳过；
+- 路由：`router_manager.go`、`setup/server.go` 接入 `inbound_auth`；`task_routes.go` 全部挂入站鉴权并区分 read/control scope；旧 `middleware.auth` 已停用（文件备份为 `auth.go.bak`）；
+- Task API：`list`/`get`/`status` 真实实现（list 支持 status 过滤与分页），`stop`/`cancel` 真实实现（task_id 支持路径参数 `id`/`task_id`、query、JSON body）；其余能力保留路由并返回 501 + “待实现（暂未实现）”；错误码 400/404/409/500；响应统一 `base.APIResponse`；
+- 任务态缓存：`AgentTaskService` 增加有界内存缓存（默认最多 256 条、终态 TTL 1h，不保存结果/日志），记录 running/completed/failed/cancelled、开始/结束时间、错误摘要；`processTask` 与 `StopTask` 同步状态；`cancelled` 不被后续失败回调覆盖；不存在任务返回 `ErrTaskNotFound`，非运行态 stop 返回 `ErrTaskNotRunning`；
+- 可达地址：新增 `resolveAdvertiseHost`，注册 `IPAddress` 使用 `server.advertise_host`；监听 wildcard 且未配置时自动检测本机非回环地址并告警，检测失败拒绝注册；生产环境拒绝回环地址；
+- 测试：新增 auth/middleware/handler/service/router/setup/advertise 单测与 httptest 集成测试；
+- 文档：README 配置说明补充 `server.advertise_host` 与 `inbound_auth`；开发进度 §0.11/§0.13、概要与 Changelog 更新。
+
+### 9.2 本轮明确未做
+
+- TLS 未启用（按已确认约定可后置；未启用 TLS 期间仅允许受信管理网络，正式上线/不可信网络前必须 HTTPS）；
+- Monitor API 本轮不处理；
+- JWT/mTLS 不启用（只保留未来 Authenticator 扩展点）；
+- 任务结果/日志/进度本地存储不实现（返回 501，以 Master 为准）；
+- 不修改 Master 代码。
+
+### 9.3 验证记录
+
+- `gofmt`（本次改动文件；旧 `config.go`/`loader.go` 保留原有格式，未做全文件重排）
+- `go test -count=1 ./internal/app/agent/... ./internal/handler/task/... ./internal/service/task/... ./internal/config/...`：通过
+- `go test -race -count=1 ./internal/app/agent/... ./internal/handler/task/... ./internal/service/task/...`：通过
+- `go vet ./internal/app/agent/... ./internal/handler/task/... ./internal/service/task/... ./internal/config/...`：通过
+- `go build ./...`：通过；重建 `bin/neoAgent` 成功
+- HTTP 集成测试覆盖：未配置配置 503 + “未配置入站鉴权”、缺/错 Key 401、monitor 只读 Key 访问 control 403、master Key 访问 control 200、Task 未实现接口 501 + “待实现”。
+- 验收脚本 `scripts/acceptance/test_task_api_auth.sh`（本机/受信环境）：自动准备临时配置与空闲端口，实测 PASS=14 FAIL=0（503/401/403/404/501/200），退出码 0。使用 `NEOAGENT_CONFIG_PATH` 指定临时配置目录（当前 server 的 `--config` 不透传到配置加载器）；不启用 TLS。

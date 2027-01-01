@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"neoagent/internal/app/agent/auth"
 	"neoagent/internal/app/agent/middleware"
 	"neoagent/internal/app/agent/router"
 	"neoagent/internal/config"
@@ -44,6 +45,25 @@ func SetupServer(cfg *config.Config, taskService task.AgentTaskService) *ServerM
 // 将全局配置转换为中间件特定的配置结构体
 func createMiddlewareConfig(cfg *config.Config) *router.MiddlewareConfig {
 	middlewareConfig := &router.MiddlewareConfig{}
+
+	// Agent 入站 API 独立鉴权配置（不与旧 middleware.auth、注册 token 混用）
+	if cfg.InboundAuth != nil {
+		keys := make([]auth.KeyEntry, 0, len(cfg.InboundAuth.Keys))
+		for _, k := range cfg.InboundAuth.Keys {
+			keys = append(keys, auth.KeyEntry{
+				ID:     k.ID,
+				Key:    k.Key,
+				Scopes: append([]string(nil), k.Scopes...),
+			})
+		}
+		middlewareConfig.InboundAuth = &auth.Config{
+			Mode:         cfg.InboundAuth.Mode,
+			Header:       cfg.InboundAuth.Header,
+			Keys:         keys,
+			WhitelistIPs: append([]string(nil), cfg.InboundAuth.WhitelistIPs...),
+			SkipPaths:    append([]string(nil), cfg.InboundAuth.SkipPaths...),
+		}
+	}
 
 	// 检查并设置日志中间件配置
 	if cfg.Middleware != nil && cfg.Middleware.Logging != nil {

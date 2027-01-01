@@ -9,12 +9,14 @@ package router
 
 import (
 	"fmt"
+	"neoagent/internal/app/agent/auth"
 	"neoagent/internal/app/agent/middleware"
 	"neoagent/internal/handler/client"
 	"neoagent/internal/handler/monitor"
 	handlerTask "neoagent/internal/handler/task"
 	"neoagent/internal/pkg/logger"
 	serviceTask "neoagent/internal/service/task"
+	"path"
 
 	"github.com/gin-gonic/gin"
 )
@@ -39,6 +41,9 @@ type RouterConfig struct {
 
 // MiddlewareConfig 中间件配置
 type MiddlewareConfig struct {
+	// Agent 入站 API（Task API 等）独立鉴权配置
+	InboundAuth *auth.Config `json:"inbound_auth"`
+
 	// 日志中间件配置
 	Logging *middleware.LoggingConfig `json:"logging"`
 
@@ -56,6 +61,7 @@ type Router struct {
 	logger *logger.LoggerManager
 
 	// 中间件
+	inboundAuth         *middleware.InboundAuth
 	loggingMiddleware   *middleware.LoggingMiddleware
 	corsMiddleware      *middleware.CORSMiddleware
 	rateLimitMiddleware *middleware.RateLimitMiddleware
@@ -78,6 +84,10 @@ func NewRouter(config *RouterConfig, taskService serviceTask.AgentTaskService) *
 		}
 	}
 
+	if config.MiddlewareConfig == nil {
+		config.MiddlewareConfig = &MiddlewareConfig{}
+	}
+
 	// 设置Gin模式
 	if config.Debug {
 		gin.SetMode(gin.DebugMode)
@@ -93,6 +103,9 @@ func NewRouter(config *RouterConfig, taskService serviceTask.AgentTaskService) *
 		logger: logger.LoggerInstance,
 	}
 
+	// Agent 入站鉴权独立于其他中间件：即使 EnableMiddleware=false，Task API 也必须鉴权
+	router.initInboundAuth()
+
 	// 初始化中间件
 	if config.EnableMiddleware {
 		router.initMiddleware()
@@ -107,10 +120,20 @@ func NewRouter(config *RouterConfig, taskService serviceTask.AgentTaskService) *
 	return router
 }
 
+// initInboundAuth 初始化 Agent 入站鉴权。未配置/非法配置时保留路由，
+// 由中间件统一返回 503 + “未配置入站鉴权”，不匿名放行。
+func (r *Router) initInboundAuth() {
+	taskPrefix := path.Join(r.config.Prefix, r.config.APIVersion, "task")
+	r.inboundAuth = middleware.NewInboundAuth(r.config.MiddlewareConfig.InboundAuth, taskPrefix)
+	if err := r.inboundAuth.Err(); err != nil {
+		logger.Warn("Agent 入站鉴权未配置或配置非法，Task API 将返回 503: ", err)
+	}
+}
+
 // initMiddleware 初始化中间件
 func (r *Router) initMiddleware() {
 	// TODO: 初始化各种中间件
-	// 1. 认证中间件
+	// 1. 认证中间件（Agent 入站鉴权由 initInboundAuth 单独初始化）
 	// 2. 日志中间件
 	// 3. CORS中间件
 	// 4. 限流中间件
@@ -155,7 +178,7 @@ func (r *Router) registerRoutes() {
 	apiGroup := r.engine.Group(r.config.Prefix + "/" + r.config.APIVersion)
 
 	// 注册任务管理路由
-	setupTaskRoutes(apiGroup, r.taskHandler)
+	setupTaskRoutes(apiGroup, r.taskHandler, r.inboundAuth)
 
 	// 注册监控路由
 	setupMonitorRoutes(apiGroup)

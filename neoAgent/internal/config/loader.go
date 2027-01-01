@@ -122,6 +122,7 @@ func (cl *ConfigLoader) bindEnvVars() {
 	
 	// Server配置
 	cl.viper.BindEnv("server.host", "NEOAGENT_SERVER_HOST")
+	cl.viper.BindEnv("server.advertise_host", "NEOAGENT_SERVER_ADVERTISE_HOST")
 	cl.viper.BindEnv("server.port", "NEOAGENT_SERVER_PORT")
 	cl.viper.BindEnv("server.mode", "NEOAGENT_SERVER_MODE")
 	

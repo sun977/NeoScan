@@ -2,52 +2,67 @@
  * 路由:任务管理路由
  * @author: sun977
  * @date: 2025.10.21
- * @description: Agent端任务管理路由，包含任务创建、查询、控制等需要认证的路由
- * @func: 任务管理相关路由注册
+ * @description: Agent端任务管理路由（入站 API，供 Master/运维查询与控制）
+ * @func: 任务管理相关路由注册；所有 Task 路由均需独立入站鉴权与 scope 校验
  */
 package router
 
 import (
+	"path"
+
+	"neoagent/internal/app/agent/auth"
+	"neoagent/internal/app/agent/middleware"
 	"neoagent/internal/handler/task"
 	"neoagent/internal/pkg/logger"
 
 	"github.com/gin-gonic/gin"
 )
 
-// setupTaskRoutes 设置任务管理路由
-func setupTaskRoutes(apiGroup *gin.RouterGroup, taskHandler task.AgentTaskHandler) {
+// setupTaskRoutes 设置任务管理路由。
+//
+// 所有 Task 路由都经过独立入站鉴权（默认 API Key，X-API-Key）；未配置鉴权时
+// 返回 503，不匿名放行。只读接口要求 task:read，控制接口要求 task:control。
+func setupTaskRoutes(apiGroup *gin.RouterGroup, taskHandler task.AgentTaskHandler, inboundAuth *middleware.InboundAuth) {
 	logger.Info("注册任务管理路由开始")
 
-	// 任务管理路由组
+	if inboundAuth == nil {
+		// 防御：即使调用方漏传，也不能让 Task 路由无鉴权运行
+		inboundAuth = middleware.NewInboundAuth(nil, path.Join(apiGroup.BasePath(), "task"))
+	}
+
+	requireRead := inboundAuth.RequireScope(auth.ScopeTaskRead)
+	requireControl := inboundAuth.RequireScope(auth.ScopeTaskControl)
+
 	taskGroup := apiGroup.Group("/task")
+	taskGroup.Use(inboundAuth.Handler())
 	{
 		// 任务生命周期管理
-		taskGroup.POST("/create", taskHandler.CreateTask) // 创建任务
-		taskGroup.POST("/start", taskHandler.StartTask)   // 启动任务
-		taskGroup.POST("/pause", taskHandler.PauseTask)   // 暂停任务
-		taskGroup.POST("/resume", taskHandler.ResumeTask) // 恢复任务
-		taskGroup.POST("/stop", taskHandler.StopTask)     // 停止任务
-		taskGroup.POST("/cancel", taskHandler.CancelTask) // 取消任务
+		taskGroup.POST("/create", requireControl, taskHandler.CreateTask)
+		taskGroup.POST("/start", requireControl, taskHandler.StartTask)
+		taskGroup.POST("/pause", requireControl, taskHandler.PauseTask)
+		taskGroup.POST("/resume", requireControl, taskHandler.ResumeTask)
+		taskGroup.POST("/stop", requireControl, taskHandler.StopTask)
+		taskGroup.POST("/cancel", requireControl, taskHandler.CancelTask)
 
-		// 任务查询和状态
-		taskGroup.GET("/list", taskHandler.ListTasks)               // 获取任务列表
-		taskGroup.GET("/:id", taskHandler.GetTask)                  // 获取任务详情
-		taskGroup.GET("/:id/status", taskHandler.GetTaskStatus)     // 获取任务状态
-		taskGroup.GET("/:id/progress", taskHandler.GetTaskProgress) // 获取任务进度
-		taskGroup.GET("/:id/result", taskHandler.GetTaskResult)     // 获取任务结果
-		taskGroup.GET("/:id/logs", taskHandler.GetTaskLogs)         // 获取任务日志
+		// 任务查询和状态（只读）
+		taskGroup.GET("/list", requireRead, taskHandler.GetTaskList)
+		taskGroup.GET("/:id", requireRead, taskHandler.GetTask)
+		taskGroup.GET("/:id/status", requireRead, taskHandler.GetTaskStatus)
+		taskGroup.GET("/:id/progress", requireRead, taskHandler.GetTaskProgress)
+		taskGroup.GET("/:id/result", requireRead, taskHandler.GetTaskResult)
+		taskGroup.GET("/:id/logs", requireRead, taskHandler.GetTaskLogs)
 
-		// 任务配置和更新
-		taskGroup.PUT("/:id/config", taskHandler.UpdateTaskConfig)     // 更新任务配置
-		taskGroup.PUT("/:id/priority", taskHandler.UpdateTaskPriority) // 更新任务优先级
+		// 任务配置和更新（控制）
+		taskGroup.PUT("/:id/config", requireControl, taskHandler.UpdateTaskConfig)
+		taskGroup.PUT("/:id/priority", requireControl, taskHandler.UpdateTaskPriority)
 
 		// 任务队列管理
-		taskGroup.GET("/queue", taskHandler.GetTaskQueue)          // 获取任务队列状态
-		taskGroup.POST("/queue/clear", taskHandler.ClearTaskQueue) // 清空任务队列
+		taskGroup.GET("/queue", requireRead, taskHandler.GetTaskQueue)
+		taskGroup.POST("/queue/clear", requireControl, taskHandler.ClearTaskQueue)
 
-		// 任务统计和监控
-		taskGroup.GET("/stats", taskHandler.GetTaskStats)     // 获取任务统计信息
-		taskGroup.GET("/metrics", taskHandler.GetTaskMetrics) // 获取任务性能指标
+		// 任务统计和监控（只读）
+		taskGroup.GET("/stats", requireRead, taskHandler.GetTaskStats)
+		taskGroup.GET("/metrics", requireRead, taskHandler.GetTaskMetrics)
 	}
 
 	logger.Info("任务管理路由注册完成")

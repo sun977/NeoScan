@@ -139,10 +139,37 @@ docker-compose -f docker/docker-compose.yaml ps
 ```yaml
 server:
   host: "0.0.0.0"          # 监听地址
+  advertise_host: ""       # 对外可达地址：Master 访问 Agent 时使用（IP/域名，不含端口）；与监听地址分离
   port: 8081               # HTTP端口
   grpc_port: 9091          # gRPC端口
   mode: "release"          # 运行模式: debug/release
 ```
+
+> `server.advertise_host` 新增：注册时上报给 Master 的 `IPAddress` 使用该值，不再直接使用 `server.host`（默认 `0.0.0.0` 不可作为回调地址）。未配置且监听为 `0.0.0.0`/`::` 时会自动检测本机地址并告警；检测失败则拒绝注册。生产环境不允许上报回环地址。
+
+#### Agent 入站 Task API 鉴权（`inbound_auth`）
+
+Task API 是 Agent 提供给 Master/运维的入站接口（查询任务状态、stop/cancel 等），**使用独立的入站 API Key**，不复用 Agent→Master 的注册 token。
+
+```yaml
+inbound_auth:
+  mode: "api_key"              # 当前仅支持 api_key
+  header: "X-API-Key"          # 请求头：原始 Key，无 Bearer 前缀
+  keys:
+    - id: "master"
+      key: "<独立随机密钥，勿提交真实值>"
+      scopes: ["task:read", "task:control"]   # Master：读 + 控制（控制仅支持 stop/cancel）
+    # 未来只读监控/运维可增加：scopes: ["task:read"]
+  whitelist_ips: []            # 可选：单 IP / CIDR / IPv6；为空表示不按来源 IP 限制
+  skip_paths: []               # 可选：仅用于非受保护路径；Task 路由不会被跳过
+```
+
+- 未配置 `keys`（或配置非法）时：Task API 统一返回 `503` 并提示“未配置入站鉴权”，启动日志告警；不会匿名放行。
+- 请求鉴权失败返回 `401`；缺少所需 scope 返回 `403`。
+- 所有请求只通过 `X-API-Key`（可按配置修改 Header 名称）传递 Key，不使用 `Authorization`/JWT；Key 不写日志。
+- 旧 `middleware.auth` 配置已停用，不再用于鉴权（旧实现备份在 `internal/app/agent/middleware/auth.go.bak`）。
+- 当前无 CA，不做 mTLS；TLS 可后置，但在未启用 TLS 期间 Task API 只应部署在受信管理网络，正式上线前必须启用 HTTPS。
+- `result` / `logs` / `progress` 等未实现能力返回 `501` 并标注“待实现”；详见 `docs/核心设计/与Master通信规范/Agent任务状态API与入站鉴权实施计划.md`。
 
 #### Master连接配置
 ```yaml
@@ -312,6 +339,57 @@ make release              # 创建发布包
 make install              # 安装到系统
 make ci                   # 完整CI流程
 ```
+
+### Task API 入站鉴权验收脚本
+
+```bash
+# 使用当前 bin/neoAgent（若源码比二进制新会自动构建）
+./scripts/acceptance/test_task_api_auth.sh
+
+# 强制重新构建后验收
+./scripts/acceptance/test_task_api_auth.sh --rebuild
+
+# 使用指定二进制
+NEOAGENT_BIN=/path/to/neoAgent ./scripts/acceptance/test_task_api_auth.sh
+```
+
+脚本会自动：
+
+- 创建临时配置（不写入真实密钥）与空闲端口，禁用 `agent.auto_register`，不依赖 Master/MySQL/Redis；
+- 启动 Agent 并等待 `/health` 就绪；
+- 用 curl 验证未配置鉴权 `503`、无/错 Key `401`、只读 Key 调控制 `403`、任务不存在 `404`、未实现能力 `501`、只读接口 `200`；
+- 逐步打印测试目的、预期状态码、实际请求（方法/URL/请求头/请求体）与实际响应（状态码/响应体）；脚本中的测试 API Key 以脱敏形式展示；
+- 退出时停止 Agent 进程、清理临时文件。
+
+说明：脚本通过 `NEOAGENT_CONFIG_PATH`（指向临时配置目录）让 server 读取临时 `config.yaml`；当前 server 子命令的 `--config` 参数不会透传到配置加载器。脚本不启用 TLS，仅用于受信环境/本机验收。
+
+### 一键启动本地调试 Agent（Postman 用）
+
+```bash
+cd /Users/sun/mytools/code/go/NeoScan/neoAgent
+./scripts/dev/start_agent_for_postman.sh
+# 换端口：
+PORT=8322 ./scripts/dev/start_agent_for_postman.sh
+```
+
+该脚本会：
+
+- 使用临时配置（不改、也不提交 `configs/config.yaml`）启动 Agent，关闭 `agent.auto_register`；
+- 默认监听 `8321`，固定入站 API Key：`1234567890`（Header `X-API-Key`，scope `task:read` + `task:control`，仅用于本地调试）；
+- 等待 `/health` 就绪后打印 Base URL、API Key 和示例 curl；
+- 保持前台运行，按 `Ctrl+C` 停止并清理临时配置；
+- 若 `bin/neoAgent` 不存在或源码比二进制新会自动构建，也可用 `--rebuild` 强制重建。
+
+### Postman 调试（OpenAPI）
+
+完整调试/验收说明见 [`docs/api/README.md`](docs/api/README.md)。
+
+- OpenAPI 文件：[`docs/api/AgentTaskAPI.openapi.yaml`](docs/api/AgentTaskAPI.openapi.yaml)（OpenAPI 3.0.3，覆盖 19 个 Task/Health 路径）
+- Postman：`Import` → 选择该 YAML → 导入后可看到 `Task Read`、`Task Control`、`Task Unimplemented`、`Health` 分组；
+- 设置鉴权：在 collection/request 的 Authorization 中选择 API Key，Key 填 `X-API-Key`，Value 填 Agent 配置里 `inbound_auth.keys` 的密钥；只读 Key 使用 `task:read`，Master 控制 Key 使用 `task:read` + `task:control`；
+- 默认 Server URL 为 `http://127.0.0.1:8321`，按实际 Agent 地址/端口修改；
+- 未实现接口按文档返回 `501`，`result`/`logs`/`progress` 同样为 `501`；未配置入站鉴权返回 `503`；
+- 本阶段未启用 TLS，请在受信环境/本机使用。
 
 ### 代码规范
 

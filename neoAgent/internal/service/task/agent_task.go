@@ -12,7 +12,9 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -23,6 +25,26 @@ import (
 	"neoagent/internal/service/adapter"
 	"neoagent/internal/service/client"
 )
+
+var (
+	// ErrTaskNotFound 表示当前进程的任务态缓存中没有该任务（可能不存在、已过期或 Agent 重启）。
+	ErrTaskNotFound = errors.New("task not found")
+	// ErrTaskNotRunning 表示任务存在但当前不在运行中，不能 stop/cancel。
+	ErrTaskNotRunning = errors.New("task not running")
+)
+
+// 任务态缓存参数（测试可在同包内调整）。
+var (
+	maxTaskStateEntries = 256
+	taskStateRetention  = time.Hour
+)
+
+// taskState 是当前进程内的任务状态快照（不保存结果/日志）。
+type taskState struct {
+	Task      Task
+	Message   string
+	UpdatedAt time.Time
+}
 
 // AgentTaskService Agent任务管理服务接口
 type AgentTaskService interface {
@@ -60,6 +82,10 @@ type agentTaskService struct {
 	// Key: TaskID, Value: CancelFunc
 	runningTasks map[string]context.CancelFunc
 	mu           sync.RWMutex
+
+	// taskStates 是有界的内存任务态缓存（不含结果/日志），供入站 Task API 查询。
+	taskStates map[string]*taskState
+	stateMu    sync.RWMutex
 }
 
 // NewAgentTaskService 创建Agent任务管理服务实例
@@ -76,6 +102,7 @@ func NewAgentTaskService(
 		translator:    translator,
 		config:        cfg,
 		runningTasks:  make(map[string]context.CancelFunc),
+		taskStates:    make(map[string]*taskState),
 	}
 }
 
@@ -113,6 +140,12 @@ func (s *agentTaskService) processTask(parentCtx context.Context, task modelComm
 	taskID := task.TaskID
 	logger.LogSystemEvent("TaskService", "ProcessTask", fmt.Sprintf("Processing task: %s (%s)", taskID, task.TaskType), logger.InfoLevel, nil)
 
+	taskType := task.TaskType
+	if taskType == "" {
+		taskType = task.ToolName
+	}
+	s.markTaskRunning(taskID, taskType)
+
 	// 1. 上报状态：Running
 	if err := s.masterService.ReportTask(parentCtx, taskID, "running", "", ""); err != nil {
 		logger.LogSystemEvent("TaskService", "ReportTask", fmt.Sprintf("Failed to report running status for task %s: %v", taskID, err), logger.ErrorLevel, nil)
@@ -139,6 +172,7 @@ func (s *agentTaskService) processTask(parentCtx context.Context, task modelComm
 		errMsg := fmt.Sprintf("Failed to translate task: %v", err)
 		logger.LogSystemEvent("TaskService", "TranslateTask", fmt.Sprintf("%s: %v", errMsg, err), logger.ErrorLevel, nil)
 		s.masterService.ReportTask(parentCtx, taskID, "failed", "", errMsg)
+		s.finishTask(taskID, "failed", errMsg)
 		return
 	}
 
@@ -151,8 +185,10 @@ func (s *agentTaskService) processTask(parentCtx context.Context, task modelComm
 		errMsg := fmt.Sprintf("Task execution failed: %v", err)
 		logger.LogSystemEvent("TaskService", "ExecuteTask", fmt.Sprintf("%s: %v", errMsg, err), logger.ErrorLevel, nil)
 		s.masterService.ReportTask(parentCtx, taskID, "failed", "", errMsg)
+		s.finishTask(taskID, "failed", errMsg)
 	} else {
 		// 任务执行成功
+		s.finishTask(taskID, "completed", "")
 		// 序列化结果
 		resultJSON, _ := json.Marshal(results)
 		// 注意：ReportTask 的 result 字段可能需要根据 Master 的期望格式进行调整
@@ -167,20 +203,24 @@ func (s *agentTaskService) processTask(parentCtx context.Context, task modelComm
 
 // ==================== Agent任务管理实现 (Inbound 能力) ====================
 
-// GetTaskList 获取Agent任务列表
+// GetTaskList 获取Agent任务列表（当前进程内的运行中与最近终态任务，不含结果/日志）。
 func (s *agentTaskService) GetTaskList(ctx context.Context) ([]*Task, error) {
-	// TODO: 这里目前仅返回内存中正在运行的任务，后续如果有持久化存储，需要查询数据库
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	tasks := make([]*Task, 0, len(s.runningTasks))
-	for id := range s.runningTasks {
-		tasks = append(tasks, &Task{
-			ID:        id,
-			Status:    "running",
-			CreatedAt: time.Now(), // 这是一个估算值，因为 map 没存时间
-		})
+	now := time.Now()
+	s.stateMu.Lock()
+	s.ensureTaskStatesLocked()
+	s.pruneTaskStatesLocked(now)
+	tasks := make([]*Task, 0, len(s.taskStates))
+	for _, st := range s.taskStates {
+		tasks = append(tasks, copyTask(&st.Task))
 	}
+	s.stateMu.Unlock()
+
+	sort.Slice(tasks, func(i, j int) bool {
+		if tasks[i].CreatedAt.Equal(tasks[j].CreatedAt) {
+			return tasks[i].ID < tasks[j].ID
+		}
+		return tasks[i].CreatedAt.Before(tasks[j].CreatedAt)
+	})
 	return tasks, nil
 }
 
@@ -191,19 +231,19 @@ func (s *agentTaskService) CreateTask(ctx context.Context, task *Task) (*Task, e
 	return nil, fmt.Errorf("CreateTask not fully implemented for local trigger yet")
 }
 
-// GetTask 获取特定任务信息
+// GetTask 获取特定任务信息（仅来自当前进程的任务态缓存）。
 func (s *agentTaskService) GetTask(ctx context.Context, taskID string) (*Task, error) {
-	s.mu.RLock()
-	_, ok := s.runningTasks[taskID]
-	s.mu.RUnlock()
-
+	s.stateMu.Lock()
+	s.ensureTaskStatesLocked()
+	s.pruneTaskStatesLocked(time.Now())
+	st, ok := s.taskStates[taskID]
 	if ok {
-		return &Task{
-			ID:     taskID,
-			Status: "running",
-		}, nil
+		task := copyTask(&st.Task)
+		s.stateMu.Unlock()
+		return task, nil
 	}
-	return nil, fmt.Errorf("task not found or not running: %s", taskID)
+	s.stateMu.Unlock()
+	return nil, fmt.Errorf("%w: %s", ErrTaskNotFound, taskID)
 }
 
 // DeleteTask 删除任务 (通常意味着停止并清理)
@@ -224,9 +264,30 @@ func (s *agentTaskService) StopTask(ctx context.Context, taskID string) error {
 	cancel, ok := s.runningTasks[taskID]
 	s.mu.Unlock()
 
+	s.stateMu.Lock()
+	s.ensureTaskStatesLocked()
+	now := time.Now()
+	s.pruneTaskStatesLocked(now)
+	st, stateExists := s.taskStates[taskID]
 	if !ok {
-		return fmt.Errorf("task not running: %s", taskID)
+		s.stateMu.Unlock()
+		if stateExists {
+			return fmt.Errorf("%w: %s", ErrTaskNotRunning, taskID)
+		}
+		return fmt.Errorf("%w: %s", ErrTaskNotFound, taskID)
 	}
+
+	if st == nil {
+		st = &taskState{Task: Task{ID: taskID, CreatedAt: now}}
+		s.taskStates[taskID] = st
+	}
+	if st.Task.Status == "running" || st.Task.Status == "" {
+		st.Task.Status = "cancelled"
+		st.Task.CompletedAt = &now
+		st.Message = "cancelled by API"
+		st.UpdatedAt = now
+	}
+	s.stateMu.Unlock()
 
 	// 调用 cancel 函数，这将导致 processTask 中的 runnerManager.Execute 接收到 context done 信号
 	cancel()
@@ -244,22 +305,28 @@ func (s *agentTaskService) ResumeTask(ctx context.Context, taskID string) error 
 	return fmt.Errorf("ResumeTask functionality not supported by current runners")
 }
 
-// GetTaskStatus 获取任务执行状态
+// GetTaskStatus 获取任务执行状态。
 func (s *agentTaskService) GetTaskStatus(ctx context.Context, taskID string) (*TaskStatus, error) {
-	s.mu.RLock()
-	_, ok := s.runningTasks[taskID]
-	s.mu.RUnlock()
-
-	status := "unknown"
-	if ok {
-		status = "running"
+	s.stateMu.Lock()
+	s.ensureTaskStatesLocked()
+	s.pruneTaskStatesLocked(time.Now())
+	st, ok := s.taskStates[taskID]
+	if !ok {
+		s.stateMu.Unlock()
+		return nil, fmt.Errorf("%w: %s", ErrTaskNotFound, taskID)
 	}
-
-	return &TaskStatus{
-		TaskID:    taskID,
-		Status:    status,
-		Timestamp: time.Now(),
-	}, nil
+	status := &TaskStatus{
+		TaskID:     taskID,
+		Status:     st.Task.Status,
+		Progress:   0,
+		Message:    st.Message,
+		ErrorMsg:   st.Task.ErrorMsg,
+		Timestamp:  st.UpdatedAt,
+		StartedAt:  copyTimePtr(st.Task.StartedAt),
+		FinishedAt: copyTimePtr(st.Task.CompletedAt),
+	}
+	s.stateMu.Unlock()
+	return status, nil
 }
 
 // ==================== 任务结果管理实现 ====================
@@ -281,19 +348,144 @@ func (s *agentTaskService) CleanupTask(ctx context.Context, taskID string) error
 	return nil
 }
 
+// ==================== 任务态缓存内部实现 ====================
+
+func (s *agentTaskService) ensureTaskStatesLocked() {
+	if s.taskStates == nil {
+		s.taskStates = make(map[string]*taskState)
+	}
+}
+
+func (s *agentTaskService) markTaskRunning(taskID, taskType string) {
+	if taskID == "" {
+		return
+	}
+	now := time.Now()
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	s.ensureTaskStatesLocked()
+	if st, ok := s.taskStates[taskID]; ok {
+		st.Task.Status = "running"
+		st.Task.StartedAt = &now
+		st.Task.CompletedAt = nil
+		st.Task.ErrorMsg = ""
+		st.Message = ""
+		st.UpdatedAt = now
+		if st.Task.Type == "" {
+			st.Task.Type = taskType
+		}
+	} else {
+		s.taskStates[taskID] = &taskState{
+			Task: Task{
+				ID:        taskID,
+				Type:      taskType,
+				Status:    "running",
+				CreatedAt: now,
+				StartedAt: &now,
+			},
+			UpdatedAt: now,
+		}
+	}
+	s.pruneTaskStatesLocked(now)
+}
+
+func (s *agentTaskService) finishTask(taskID, status, errorMsg string) {
+	if taskID == "" {
+		return
+	}
+	now := time.Now()
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	s.ensureTaskStatesLocked()
+	st, ok := s.taskStates[taskID]
+	if !ok {
+		st = &taskState{Task: Task{ID: taskID, CreatedAt: now}}
+		s.taskStates[taskID] = st
+	}
+	// 已通过 stop/cancel 标记取消的任务，不让后续执行结果覆盖“cancelled”。
+	if st.Task.Status == "cancelled" {
+		st.UpdatedAt = now
+		return
+	}
+	st.Task.Status = status
+	st.Task.CompletedAt = &now
+	st.Task.ErrorMsg = errorMsg
+	st.Message = errorMsg
+	st.UpdatedAt = now
+	s.pruneTaskStatesLocked(now)
+}
+
+// pruneTaskStatesLocked 清理过期终态记录，并在超出容量上限时淘汰最旧的终态记录。
+// 运行中任务不会被淘汰；调用方必须持有 stateMu 写锁。
+func (s *agentTaskService) pruneTaskStatesLocked(now time.Time) {
+	if len(s.taskStates) == 0 {
+		return
+	}
+	for id, st := range s.taskStates {
+		if st == nil || st.Task.Status == "running" {
+			continue
+		}
+		if now.Sub(st.UpdatedAt) > taskStateRetention {
+			delete(s.taskStates, id)
+		}
+	}
+	if maxTaskStateEntries <= 0 || len(s.taskStates) <= maxTaskStateEntries {
+		return
+	}
+	type entry struct {
+		id      string
+		updated time.Time
+	}
+	terminated := make([]entry, 0, len(s.taskStates))
+	for id, st := range s.taskStates {
+		if st == nil || st.Task.Status == "running" {
+			continue
+		}
+		terminated = append(terminated, entry{id: id, updated: st.UpdatedAt})
+	}
+	sort.Slice(terminated, func(i, j int) bool {
+		return terminated[i].updated.Before(terminated[j].updated)
+	})
+	for _, e := range terminated {
+		if len(s.taskStates) <= maxTaskStateEntries {
+			break
+		}
+		delete(s.taskStates, e.id)
+	}
+}
+
+func copyTask(src *Task) *Task {
+	if src == nil {
+		return nil
+	}
+	dst := *src
+	dst.StartedAt = copyTimePtr(src.StartedAt)
+	dst.CompletedAt = copyTimePtr(src.CompletedAt)
+	return &dst
+}
+
+func copyTimePtr(src *time.Time) *time.Time {
+	if src == nil {
+		return nil
+	}
+	v := *src
+	return &v
+}
+
 // ==================== 数据模型定义 (Service Level DTOs) ====================
 
 // Task 任务信息 (API Response Object)
 type Task struct {
-	ID          string                 `json:"id"`           // 任务ID
-	Name        string                 `json:"name"`         // 任务名称
-	Type        string                 `json:"type"`         // 任务类型：scan, monitor, update等
-	Status      string                 `json:"status"`       // 任务状态：pending, running, completed, failed, paused
-	Priority    int                    `json:"priority"`     // 任务优先级
-	Config      map[string]interface{} `json:"config"`       // 任务配置参数
-	CreatedAt   time.Time              `json:"created_at"`   // 创建时间
-	StartedAt   *time.Time             `json:"started_at"`   // 开始时间
-	CompletedAt *time.Time             `json:"completed_at"` // 完成时间
+	ID          string                 `json:"id"`                     // 任务ID
+	Name        string                 `json:"name,omitempty"`         // 任务名称
+	Type        string                 `json:"type,omitempty"`         // 任务类型：scan, monitor, update等
+	Status      string                 `json:"status"`                 // 任务状态：running, completed, failed, cancelled
+	Priority    int                    `json:"priority"`               // 任务优先级
+	Config      map[string]interface{} `json:"config,omitempty"`       // 任务配置参数
+	CreatedAt   time.Time              `json:"created_at"`             // 首次记录时间
+	StartedAt   *time.Time             `json:"started_at,omitempty"`   // 开始时间
+	CompletedAt *time.Time             `json:"completed_at,omitempty"` // 完成时间
+	ErrorMsg    string                 `json:"error_msg,omitempty"`    // 错误摘要（仅终态失败/取消失败等）
 	// TODO: 添加更多任务字段
 	// Target      string    `json:"target"`       // 扫描目标
 	// Progress    int       `json:"progress"`     // 执行进度
@@ -302,11 +494,14 @@ type Task struct {
 
 // TaskStatus 任务执行状态
 type TaskStatus struct {
-	TaskID    string    `json:"task_id"`   // 任务ID
-	Status    string    `json:"status"`    // 执行状态
-	Progress  int       `json:"progress"`  // 执行进度（0-100）
-	Message   string    `json:"message"`   // 状态描述
-	Timestamp time.Time `json:"timestamp"` // 状态更新时间
+	TaskID     string     `json:"task_id"`               // 任务ID
+	Status     string     `json:"status"`                // 执行状态：running, completed, failed, cancelled
+	Progress   int        `json:"progress"`              // 执行进度（当前无真实进度来源，固定 0）
+	Message    string     `json:"message,omitempty"`     // 状态描述/错误摘要
+	ErrorMsg   string     `json:"error_msg,omitempty"`   // 错误摘要（失败时）
+	Timestamp  time.Time  `json:"timestamp"`             // 状态更新时间
+	StartedAt  *time.Time `json:"started_at,omitempty"`  // 开始时间
+	FinishedAt *time.Time `json:"finished_at,omitempty"` // 结束时间
 	// TODO: 添加更多状态字段
 	// CPUUsage    float64 `json:"cpu_usage"`    // CPU使用率
 	// MemoryUsage float64 `json:"memory_usage"` // 内存使用率

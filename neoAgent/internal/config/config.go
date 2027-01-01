@@ -50,6 +50,9 @@ type Config struct {
 	
 	// 安全配置
 	Security *SecurityConfig `yaml:"security" mapstructure:"security"`
+
+	// Agent 入站鉴权（Task API 等；独立于 master.token_secret / Agent 注册 token）
+	InboundAuth *InboundAuthConfig `yaml:"inbound_auth" mapstructure:"inbound_auth"`
 }
 
 // AppConfig 应用配置
@@ -64,6 +67,7 @@ type AppConfig struct {
 // ServerConfig 服务器配置
 type ServerConfig struct {
 	Host           string        `yaml:"host" mapstructure:"host"`                       // 监听地址
+	AdvertiseHost  string        `yaml:"advertise_host" mapstructure:"advertise_host"`   // 对外可达地址（Master 可访问的 IP/域名；区别于监听地址）
 	Port           int           `yaml:"port" mapstructure:"port"`                       // 监听端口
 	Mode           string        `yaml:"mode" mapstructure:"mode"`                       // 运行模式 (debug/release/test)
 	APIVersion     string        `yaml:"api_version" mapstructure:"api_version"`         // API版本
@@ -172,6 +176,23 @@ type AuthConfig struct {
 	AuthMethod   string   `yaml:"auth_method" json:"auth_method"`
 	WhitelistIPs []string `yaml:"whitelist_ips" json:"whitelist_ips"`
 	SkipPaths    []string `yaml:"skip_paths" json:"skip_paths"`
+}
+
+// InboundAuthConfig Agent 入站 API（Task API 等）鉴权配置。
+// 独立于 Agent→Master 的注册 token / token_secret；当前仅支持 API Key。
+type InboundAuthConfig struct {
+	Mode         string               `yaml:"mode" mapstructure:"mode" json:"mode"`                               // api_key（当前唯一支持）
+	Header       string               `yaml:"header" mapstructure:"header" json:"header"`                         // 默认 X-API-Key；只支持单一 Header 入口
+	Keys         []InboundAPIKeyConfig `yaml:"keys" mapstructure:"keys" json:"keys"`                               // 入站 API Key 列表（至少一个）
+	WhitelistIPs []string             `yaml:"whitelist_ips" mapstructure:"whitelist_ips" json:"whitelist_ips"`   // IP/CIDR/IPv6 白名单；为空表示不按 IP 限制
+	SkipPaths    []string             `yaml:"skip_paths" mapstructure:"skip_paths" json:"skip_paths"`             // 安全匹配；Task 路由不可跳过
+}
+
+// InboundAPIKeyConfig 单个入站 API Key 及其权限范围。
+type InboundAPIKeyConfig struct {
+	ID     string   `yaml:"id" mapstructure:"id" json:"id"`             // 调用方标识（审计用，可留空自动生成）
+	Key    string   `yaml:"key" mapstructure:"key" json:"key"`          // 随机密钥（不要提交真实值）
+	Scopes []string `yaml:"scopes" mapstructure:"scopes" json:"scopes"` // 例如 task:read / task:control
 }
 
 // LoggingConfig 日志中间件配置

@@ -1,8 +1,10 @@
 package setup
 
 import (
-	"fmt"
+	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"neoagent/internal/app/agent/auth"
@@ -25,13 +27,19 @@ func SetupServer(cfg *config.Config, taskService task.AgentTaskService) *ServerM
 
 	r := router.NewRouter(routerConfig, taskService)
 
-	// 初始化HTTP服务器
+	// 监听地址：server.host（0.0.0.0 / :: 表示全部网卡），端口 server.port。
+	// server.advertise_host 只用于向 Master 上报可达地址，不改变本机监听绑定。
+	host := strings.TrimSpace(cfg.Server.Host)
+	addr := ":" + strconv.Itoa(cfg.Server.Port)
+	if host != "" {
+		addr = net.JoinHostPort(host, strconv.Itoa(cfg.Server.Port))
+	}
 	httpServer := &http.Server{
-		Addr:           fmt.Sprintf(":%d", cfg.Server.Port),
+		Addr:           addr,
 		Handler:        r.GetEngine(),
-		ReadTimeout:    time.Duration(cfg.Server.ReadTimeout) * time.Second,
-		WriteTimeout:   time.Duration(cfg.Server.WriteTimeout) * time.Second,
-		IdleTimeout:    time.Duration(cfg.Server.IdleTimeout) * time.Second,
+		ReadTimeout:    cfg.Server.ReadTimeout,
+		WriteTimeout:   cfg.Server.WriteTimeout,
+		IdleTimeout:    cfg.Server.IdleTimeout,
 		MaxHeaderBytes: cfg.Server.MaxHeaderBytes,
 	}
 
@@ -46,10 +54,11 @@ func SetupServer(cfg *config.Config, taskService task.AgentTaskService) *ServerM
 func createMiddlewareConfig(cfg *config.Config) *router.MiddlewareConfig {
 	middlewareConfig := &router.MiddlewareConfig{}
 
-	// Agent 入站 API 独立鉴权配置（不与旧 middleware.auth、注册 token 混用）
-	if cfg.InboundAuth != nil {
-		keys := make([]auth.KeyEntry, 0, len(cfg.InboundAuth.Keys))
-		for _, k := range cfg.InboundAuth.Keys {
+	// Agent 入站 API 独立鉴权配置（middleware.inbound_auth；旧 middleware.auth 已废弃）
+	if cfg.Middleware != nil && cfg.Middleware.InboundAuth != nil {
+		inbound := cfg.Middleware.InboundAuth
+		keys := make([]auth.KeyEntry, 0, len(inbound.Keys))
+		for _, k := range inbound.Keys {
 			keys = append(keys, auth.KeyEntry{
 				ID:     k.ID,
 				Key:    k.Key,
@@ -57,25 +66,26 @@ func createMiddlewareConfig(cfg *config.Config) *router.MiddlewareConfig {
 			})
 		}
 		middlewareConfig.InboundAuth = &auth.Config{
-			Mode:         cfg.InboundAuth.Mode,
-			Header:       cfg.InboundAuth.Header,
+			Mode:         inbound.Mode,
+			Header:       inbound.Header,
 			Keys:         keys,
-			WhitelistIPs: append([]string(nil), cfg.InboundAuth.WhitelistIPs...),
-			SkipPaths:    append([]string(nil), cfg.InboundAuth.SkipPaths...),
+			WhitelistIPs: append([]string(nil), inbound.WhitelistIPs...),
+			SkipPaths:    append([]string(nil), inbound.SkipPaths...),
 		}
 	}
 
 	// 检查并设置日志中间件配置
 	if cfg.Middleware != nil && cfg.Middleware.Logging != nil {
+		logging := cfg.Middleware.Logging
 		middlewareConfig.Logging = &middleware.LoggingConfig{
-			EnableRequestLog:     cfg.Middleware.Logging.EnableRequestLog,
-			EnableResponseLog:    cfg.Middleware.Logging.EnableResponseLog,
-			LogRequestBody:       cfg.Middleware.Logging.LogRequestBody,
-			LogResponseBody:      cfg.Middleware.Logging.LogResponseBody,
-			SlowRequestThreshold: cfg.Middleware.Logging.SlowRequestThreshold,
-			MaxRequestBodySize:   cfg.Middleware.Logging.MaxBodySize,
-			MaxResponseBodySize:  cfg.Middleware.Logging.MaxBodySize,
-			SkipPaths:            cfg.Middleware.Logging.SkipPaths,
+			EnableRequestLog:     logging.EnableRequestLog,
+			EnableResponseLog:    logging.EnableResponseLog,
+			LogRequestBody:       logging.LogRequestBody,
+			LogResponseBody:      logging.LogResponseBody,
+			SlowRequestThreshold: logging.SlowRequestThreshold,
+			MaxRequestBodySize:   logging.MaxRequestBodySize,
+			MaxResponseBodySize:  logging.MaxResponseBodySize,
+			SkipPaths:            append([]string(nil), logging.SkipPaths...),
 		}
 	} else {
 		// 默认日志配置
@@ -93,15 +103,16 @@ func createMiddlewareConfig(cfg *config.Config) *router.MiddlewareConfig {
 
 	// 检查并设置CORS中间件配置
 	if cfg.Middleware != nil && cfg.Middleware.CORS != nil {
+		cors := cfg.Middleware.CORS
 		middlewareConfig.CORS = &middleware.CORSConfig{
-			Enabled:          cfg.Middleware.CORS.Enabled,
-			AllowAllOrigins:  cfg.Middleware.CORS.AllowAllOrigins,
-			AllowOrigins:     cfg.Middleware.CORS.AllowOrigins,
-			AllowMethods:     cfg.Middleware.CORS.AllowMethods,
-			AllowHeaders:     cfg.Middleware.CORS.AllowHeaders,
-			ExposeHeaders:    cfg.Middleware.CORS.ExposeHeaders,
-			AllowCredentials: cfg.Middleware.CORS.AllowCredentials,
-			MaxAge:           time.Duration(cfg.Middleware.CORS.MaxAge) * time.Second,
+			Enabled:          cors.Enabled,
+			AllowAllOrigins:  cors.AllowAllOrigins,
+			AllowOrigins:     append([]string(nil), cors.AllowOrigins...),
+			AllowMethods:     append([]string(nil), cors.AllowMethods...),
+			AllowHeaders:     append([]string(nil), cors.AllowHeaders...),
+			ExposeHeaders:    append([]string(nil), cors.ExposeHeaders...),
+			AllowCredentials: cors.AllowCredentials,
+			MaxAge:           cors.MaxAge,
 		}
 	} else {
 		// 默认CORS配置
@@ -117,9 +128,17 @@ func createMiddlewareConfig(cfg *config.Config) *router.MiddlewareConfig {
 
 	// 检查并设置限流中间件配置
 	if cfg.Middleware != nil && cfg.Middleware.RateLimit != nil {
+		rl := cfg.Middleware.RateLimit
 		middlewareConfig.RateLimit = &middleware.RateLimitConfig{
-			RequestsPerSecond: cfg.Middleware.RateLimit.RequestsPerSecond,
-			BurstSize:         cfg.Middleware.RateLimit.BurstSize,
+			Enabled:           rl.Enabled,
+			RequestsPerSecond: rl.RequestsPerSecond,
+			BurstSize:         rl.BurstSize,
+			WindowSize:        rl.WindowSize,
+			Strategy:          middleware.RateLimitStrategy(rl.Strategy),
+			SkipPaths:         append([]string(nil), rl.SkipPaths...),
+			SkipIPs:           append([]string(nil), rl.SkipIPs...),
+			Message:           rl.Message,
+			StatusCode:        rl.StatusCode,
 		}
 	} else {
 		// 默认限流配置

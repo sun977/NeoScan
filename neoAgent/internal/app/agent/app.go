@@ -39,10 +39,18 @@ type App struct {
 
 // NewApp 创建新的Agent应用程序实例
 func NewApp() (*App, error) {
-	// 加载配置
+	// 默认配置加载（兼容入口；server 命令使用 --config 时调用 NewAppWithConfig）
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
+	}
+	return NewAppWithConfig(cfg)
+}
+
+// NewAppWithConfig 使用已加载（并可被 CLI 覆盖）的配置创建 Agent 应用。
+func NewAppWithConfig(cfg *config.Config) (*App, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("config is nil")
 	}
 
 	// 初始化日志管理器
@@ -55,6 +63,9 @@ func NewApp() (*App, error) {
 	logger.LoggerInstance = loggerManager
 
 	// 记录应用启动日志
+	if cfg.SourceFile != "" {
+		logger.Infof("Loaded config: %s", cfg.SourceFile)
+	}
 	logger.Info("NeoAgent application initializing...")
 
 	// 初始化各模块

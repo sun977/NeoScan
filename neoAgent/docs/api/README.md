@@ -15,7 +15,7 @@
 | [`AgentTaskAPI.openapi.yaml`](./AgentTaskAPI.openapi.yaml) | OpenAPI 3.0.3，Postman 可直接导入 |
 | [`scripts/dev/start_agent_for_postman.sh`](../../scripts/dev/start_agent_for_postman.sh) | 一键启动本地调试用 Agent（临时配置、固定调试 Key、无 Master 依赖） |
 | [`scripts/acceptance/test_task_api_auth.sh`](../../scripts/acceptance/test_task_api_auth.sh) | 自动验收脚本：启动 Agent、逐一发包、校验状态码/响应体、清理 |
-| [`configs/config.yaml`](../../configs/config.yaml) | 默认配置示例；`inbound_auth.keys` 默认为空 |
+| [`configs/config.yaml`](../../configs/config.yaml) | 默认配置示例；`middleware.inbound_auth.keys` 默认为空 |
 | `bin/neoAgent` | 编译产物（不在版本控制中，可按需重建） |
 
 构建二进制：
@@ -63,23 +63,30 @@ NEOAGENT_BIN=/path/to/neoAgent ./scripts/dev/start_agent_for_postman.sh
 ```
 
 > `1234567890` 是**弱测试 Key**，只用于本机调试，不能用于生产，也不要提交到任何共享配置。
-> 当前 Agent HTTP 服务实际监听 `:port`（`server.host` 尚未用于绑定），且本轮未启用 TLS；请仅在本机/受信网络使用，不要把端口暴露到不可信网络。
+> 当前 Agent HTTP 服务按 `server.host` + `server.port` 绑定，且本轮未启用 TLS；请仅在本机/受信网络使用，不要把端口暴露到不可信网络。
 
 ### 2.2 手工启动（自定义配置）
 
-当前 `server` 子命令**不读取 `--config` 参数**（旧代码没有透传到配置加载器）。因此纯命令启动时，请使用默认配置路径或 `NEOAGENT_CONFIG_PATH` 环境变量，而不是 `--config`。
+`server` 子命令现在真正使用 `--config`：值是**配置文件路径**，文件不存在会直接报错，不会静默回退。
 
 **纯命令使用默认配置：**
 
 ```bash
 cd /Users/sun/mytools/code/go/NeoScan/neoAgent
-# 先编辑 ./configs/config.yaml，填入 inbound_auth.keys（见下方示例）
+# 先编辑 ./configs/config.yaml，填入 middleware.inbound_auth.keys（见下方示例）
 ./bin/neoAgent server
 ```
 
-这会从当前目录的 `configs/config.yaml` 读取配置；如果当前目录不是 neoAgent 根目录，需要先 `cd` 到该目录，或者用下面的 `NEOAGENT_CONFIG_PATH` 方式。
+这会从当前目录的 `configs/config.yaml` 读取配置；如果当前目录不是 neoAgent 根目录，需要先 `cd` 到该目录，或者显式指定文件。
 
-**使用临时配置目录：**
+**显式指定配置文件：**
+
+```bash
+cd /Users/sun/mytools/code/go/NeoScan/neoAgent
+./bin/neoAgent server --config /tmp/neoagent-debug/config.yaml
+```
+
+**使用兼容的 `NEOAGENT_CONFIG_PATH` 目录：**
 
 ```bash
 mkdir -p /tmp/neoagent-debug
@@ -89,9 +96,21 @@ cd /Users/sun/mytools/code/go/NeoScan/neoAgent
 NEOAGENT_CONFIG_PATH=/tmp/neoagent-debug ./bin/neoAgent server
 ```
 
-`NEOAGENT_CONFIG_PATH` 必须指向**目录**，目录内文件名必须为 `config.yaml`（不能直接写文件路径）。
+配置文件选择优先级：`--config <文件>` > `NEOAGENT_CONFIG_PATH=<目录>` > 默认 `./configs/config.yaml`。使用 `NEOAGENT_CONFIG_PATH` 时推荐指向目录，目录内文件名固定为 `config.yaml`。
 
-配置至少需要：
+**CLI 覆盖（优先级高于环境变量和配置文件）：**
+
+```bash
+./bin/neoAgent server --config /tmp/neoagent-debug/config.yaml \
+  --master http://10.0.0.1:8123 \
+  --token-secret "<Agent→Master 注册密钥>"
+```
+
+- `--master` 只接受完整 URL：`http://host:port` 或 `https://host:port`；必须显式端口，支持 IPv6（`http://[::1]:8123`），不接受 path/query/fragment/userinfo；
+- `--token-secret` 映射 `master.token_secret`，**不是** Task API 的 `X-API-Key`；
+- 旧 `--token` 已移除。
+
+配置至少需要（其余未写字段使用内置默认值）：
 
 ```yaml
 server:
@@ -100,20 +119,30 @@ server:
   port: 8321
 
 agent:
+  id: "neoagent-001"
   auto_register: false         # 只调试 Task API 时建议关闭，避免后台重试连接 Master
 
-inbound_auth:
-  mode: "api_key"              # 当前仅支持 api_key
-  header: "X-API-Key"
-  keys:
-    - id: "master"
-      key: "<独立入站密钥，勿提交真实值>"
-      scopes: ["task:read", "task:control"]
-    - id: "monitor"
-      key: "<只读入站密钥，勿提交真实值>"
-      scopes: ["task:read"]
-  whitelist_ips: []            # 可选；支持单 IP / CIDR / IPv6；为空表示不按来源 IP 限制
-  skip_paths: []               # 可选；Task 路径不会被跳过
+database:                      # 未来模块；当前校验仍要求 type 非空（内置默认 mysql）
+  type: "sqlite"
+
+master:                        # 当前校验仍要求 address 非空（内置默认 localhost）
+  address: "localhost"
+  port: 8123
+  protocol: "http"
+
+middleware:
+  inbound_auth:
+    mode: "api_key"              # 当前仅支持 api_key
+    header: "X-API-Key"
+    keys:
+      - id: "master"
+        key: "<独立入站密钥，勿提交真实值>"
+        scopes: ["task:read", "task:control"]
+      - id: "monitor"
+        key: "<只读入站密钥，勿提交真实值>"
+        scopes: ["task:read"]
+    whitelist_ips: []            # 可选；支持单 IP / CIDR / IPv6；为空表示不按来源 IP 限制
+    skip_paths: []               # 可选；Task 路径不会被跳过
 ```
 
 启动成功后：
@@ -124,8 +153,8 @@ curl http://127.0.0.1:8321/health
 
 应返回 `status: healthy`。
 
-> 不要使用 `./bin/neoAgent --config /tmp/xxx/config.yaml server` 作为当前启动方式：该参数对 server 配置不生效。
-> Agent 注册上报给 Master 的 `IPAddress` 使用 `server.advertise_host`，不要把它和监听地址混用；未配置且监听 wildcard 时会自动检测本机地址并告警，检测失败会拒绝注册。
+> `--config` 是文件路径，不是目录；例如 `./bin/neoAgent server --config /tmp/xxx/config.yaml`。
+> Agent 注册上报给 Master 的 `IPAddress` 使用 `server.advertise_host`，不要把它和监听地址 `server.host` 混用；未配置且监听 wildcard 时会自动检测本机地址并告警，检测失败会拒绝注册。
 
 ---
 
@@ -140,7 +169,7 @@ curl http://127.0.0.1:8321/health
 3. 配置鉴权：
    - 类型：**API Key**
    - Key：`X-API-Key`
-   - Value：与 Agent `inbound_auth.keys` 中对应的 Key 一致
+   - Value：与 Agent `middleware.inbound_auth.keys` 中对应的 Key 一致
    - Add to：**Header**
 4. 默认 Server URL：`http://127.0.0.1:8321`，按实际端口修改；
 5. 使用一键脚本时，把 Value 填成 `1234567890` 即可。
@@ -241,9 +270,9 @@ NEOAGENT_BIN=/path/to/neoAgent ./scripts/acceptance/test_task_api_auth.sh
 
 **始终返回 503 “未配置入站鉴权”**
 
-- 配置中 `inbound_auth.keys` 为空/未配置；
-- 临时配置目录里没有名为 `config.yaml` 的文件；
-- 设置 `NEOAGENT_CONFIG_PATH` 时指向的是文件而不是目录；
+- 配置中 `middleware.inbound_auth.keys` 为空/未配置；
+- 使用 `NEOAGENT_CONFIG_PATH` 时，目录中没有名为 `config.yaml` 的文件；
+- `--config` 指向的文件不是实际要用的配置；
 - 请查看 Agent 启动日志中的“Agent 入站鉴权未配置或配置非法”告警。
 
 **启动后 401**
@@ -274,9 +303,11 @@ PORT=8322 ./scripts/dev/start_agent_for_postman.sh
 
 同时修改 Postman/curl 的端口。
 
-**`--config` 不生效**
+**`--config` 报错**
 
-- 当前 server 子命令不读取 `--config`；请使用 `NEOAGENT_CONFIG_PATH=<目录>` 或默认 `configs/config.yaml`。
+- `--config` 是文件路径而不是目录；显式指定的文件不存在或无法读取时直接启动失败；
+- 确认 shell 中未设置会覆盖目标值的 `NEOAGENT_*` 环境变量（CLI 覆盖优先于环境变量，但环境变量优先于配置文件）；
+- `--master` 必须是带显式端口的完整 URL，例如 `http://127.0.0.1:8123`。
 
 **连不上 Master / 一直重试注册**
 
@@ -290,7 +321,7 @@ PORT=8322 ./scripts/dev/start_agent_for_postman.sh
 1. 一键脚本的 Key `1234567890` 只用于本地调试，**生产必须换成长随机 Key** 并定期轮换；
 2. 当前未启用 TLS/mTLS，Task API 仅应在受信管理网络使用；不要在公网明文暴露；
 3. 正式上线/对不可信网络开放前，必须启用 HTTPS（Agent 原生 HTTPS 或受信反代终止 TLS）；mTLS/JWT 留后续；
-4. 入站 Key 与 Agent→Master 的注册 token 完全独立，不要混用；
-5. Agent 当前 HTTP 监听绑定行为沿用旧代码（实际监听 `:port`，`server.host` 尚未用于绑定），务必用防火墙/网络限制访问范围；
+4. 入站 Key 与 Agent→Master 的注册密钥 `master.token_secret` 完全独立，不要混用；
+5. 本地调试时把 `server.host` 设为 `127.0.0.1`；部署到管理网络时仍须用防火墙/网络限制访问范围，且上线前补齐 TLS；
 6. 只给监控/运维只读 Key（`task:read`），不要给它们控制 Key；
 7. 不要把真实密钥写入 `configs/config.yaml`、脚本或提交历史。

@@ -1,7 +1,9 @@
 package setup
 
 import (
-	"fmt"
+	"net"
+	"strconv"
+
 	"neoagent/internal/config"
 	"neoagent/internal/service/client"
 )
@@ -11,7 +13,7 @@ func SetupClient(cfg *config.Config) *ClientModule {
 	// 初始化Master服务
 	var masterSvc client.MasterService
 	if cfg.Master != nil {
-		masterURL := fmt.Sprintf("%s://%s:%d", cfg.Master.Protocol, cfg.Master.Address, cfg.Master.Port)
+		masterURL := cfg.Master.Protocol + "://" + net.JoinHostPort(cfg.Master.Address, strconv.Itoa(cfg.Master.Port))
 		masterSvc = client.NewMasterService(masterURL)
 	}
 

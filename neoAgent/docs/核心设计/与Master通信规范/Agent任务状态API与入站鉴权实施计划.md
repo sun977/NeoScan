@@ -2,10 +2,12 @@
 
 > 版本：**v1.1**（2027-01-02，实施计划·已确认并已实施）
 > 已确认：① 未实现能力保留路由并返回 `501` + “待实现”标注；② 轻量有界内存任务态缓存纳入本轮；③ Agent 入站鉴权使用独立 Authenticator 抽象，Phase 1 为 API Key，通过请求头 `X-API-Key` 传递（不复用注册 token，不启用 JWT 占位）；④ 当前无 CA，不做 mTLS；TLS 可后置，但无 TLS 期间仅限受信管理网络，不可信网络/正式上线前必须启用 HTTPS；⑤ 旧 `auth.go` 备份为 `auth.go.bak`（不参与编译、已写不使用原因）；原设计中的 API Key、IP 白名单（单 IP/CIDR/IPv6）、SkipPaths、未来 JWT/both 在**新中间件中保留并重新实现**（JWT/both 后续再启用）；⑥ 未配置入站鉴权时 Task API 返回 `503` 并提示“未配置入站鉴权”，启动日志告警（不匿名放行、不隐藏路由）；⑦ Monitor API `/monitor/*` 本轮不处理（后续单独评估）；⑧ 路径/响应暂时保持现状：`/api/v1/task/...` + `base.APIResponse`，待 Master 统一接口规范再调整；⑨ 未来监控/运维优先经 Master 聚合/只读网关，如需直连 Agent 使用独立只读 API Key/scope；Master 入站 Key 具备读+控制权限（控制仅限已支持的 stop/cancel），不把 Master 控制 Key 给监控工具；⑩ `result`/`logs`/`progress` 本轮统一返回 `501`，不新增 Agent 本地结果/日志存储（Master 以 Agent 上报或自己的存储为准）；⑪ 新增 `server.advertise_host`：注册 `IPAddress` 使用它，区分监听地址 `server.host`；端口仍用 `server.port`，后续需 NAT 映射再考虑 `server.advertise_port`。
-> 确认状态：§7 第 1~10 条已于 2027-01-02 全部确认；计划定稿，待实施。
+> 确认状态：§7 第 1~10 条已于 2027-01-02 全部确认；计划已定稿并完成首轮实施（见 §9）；配置结构与 CLI 的后续整理见 §9.4。
 > 范围：**仅 Agent 侧**；计划已定稿并完成首轮实施（见 §9）；不改 Master。
 > 关联：[`Agent注册流程说明.md`](./Agent注册流程说明.md)、[`Master-Agent任务拉取与调度优化建议.md`](./Master-Agent任务拉取与调度优化建议.md)、`neoAgent/docs/开发进度.md` §0.11
 > 说明：Master 接口规范尚未统一定稿；本计划只承诺 Agent 侧行为，新的路径/字段/Master Client 待后续统一规划。本文已确认的口径按本文执行；内部包名/实现细节及未确认的 Master 侧字段在实现评审时确定。
+>
+> **后续变更（2027-01-02）：** 入站鉴权配置已迁至 `middleware.inbound_auth`（顶层 `inbound_auth` 与旧 `middleware.auth` 均已移除）；`server` 子命令已真正支持 `--config`、`--master`、`--token-secret`。本文中涉及顶层 `inbound_auth`、`NEOAGENT_CONFIG_PATH` 仅为绕过启动以及“`--config` 不透传”的历史描述仅代表首轮状态；最新口径见 §9.4 与 `docs/开发进度.md` §0.15。
 
 ---
 
@@ -89,7 +91,7 @@ Task 路由位于 [`internal/app/agent/router/task_routes.go`](../../../internal
   - Master 在 `agents` 表为每个 Agent 存唯一 `token`；
   - Agent 调 Master 时 `Authorization: Bearer <agent token>`；
   - Master 的 `GinAgentAuthMiddleware` 查库验证并注入 `agent_id`。
-- Agent 侧入站认证中间件 [`internal/app/agent/middleware/auth.go`](../../../internal/app/agent/middleware/auth.go) 是另一套配置（`api_key` / `jwt` / `both`），但：
+- Agent 侧入站认证中间件 [`internal/app/agent/middleware/auth.go`](../../../internal/app/agent/middleware/auth.go.bak) 是另一套配置（`api_key` / `jwt` / `both`），但：
   - 在 router 中创建了实例，却**没有挂载到任何路由组**；
   - 配置默认 `middleware.auth.auth_method: "none"`；
   - 中间件 switch 中没有 `"none"` 分支（真启用会得到 unsupported auth method）；
@@ -182,7 +184,7 @@ Task 路由位于 [`internal/app/agent/router/task_routes.go`](../../../internal
 - 认证日志/审计：保留，但不记录 Key/token 明文或前缀；
 - 动态 `UpdateConfig`/`GetConfig` 热更新：本轮不做（避免旧代码无锁替换配置的问题），后续需要时用不可变配置加锁替换。
 
-**旧文件处理（2027-01-02 已执行）**：原 `internal/app/agent/middleware/auth.go` 已备份为 `internal/app/agent/middleware/auth.go.bak`（不参与编译），文件头写明不使用的详细原因；`router_manager.go`、`setup/server.go` 中旧 `AuthConfig`/`AuthMiddleware` 的引用已清理。只做了旧实现备份停用，**新的入站鉴权尚未实现**。
+**旧文件处理（2027-01-02 已执行）**：原 `internal/app/agent/middleware/auth.go` 已备份为 `internal/app/agent/middleware/auth.go.bak`（不参与编译），文件头写明不使用的详细原因；`router_manager.go`、`setup/server.go` 中旧 `AuthConfig`/`AuthMiddleware` 的引用已清理。只做了旧实现备份停用；新的入站鉴权随后在 §9 实现并接入，配置位置后续统一为 `middleware.inbound_auth`（见 §9.4）。
 
 **请求示例（示意）**：
 
@@ -201,14 +203,15 @@ X-API-Key: <独立入站密钥>
 - 建议配置结构示意（字段名以实施评审为准）：
 
 ```yaml
-# 示意，最终字段待定
-inbound_auth:
-  mode: api_key
-  header: X-API-Key
-  keys:
-    - id: master
-      key: "<独立随机入站密钥>"      # 与注册 token / token_secret 不同
-      scopes: [task:read, task:control] # scope 供未来只读监控等扩展
+# 最终配置位置（2027-01-02 配置整理后）：middleware.inbound_auth
+middleware:
+  inbound_auth:
+    mode: api_key
+    header: X-API-Key
+    keys:
+      - id: master
+        key: "<独立随机入站密钥>"      # 与注册 token / token_secret 不同
+        scopes: [task:read, task:control] # scope 供未来只读监控等扩展
 ```
 
   Phase 1 至少需要 Master 的入站 Key；后续只读监控/运维 Key 可按 `scopes` 扩展；不要与 Agent 注册所得 token 混用；
@@ -258,7 +261,7 @@ inbound_auth:
 
 涉及 Agent：
 
-- 新建/设计独立入站鉴权抽象（包名/位置待实现评审）：`Authenticator` 接口 → Phase 1 `APIKeyAuthenticator`（读取 `X-API-Key`，常量时间比较，不记录明文 Key）；不要绑定旧 [`middleware/auth.go`](../../../internal/app/agent/middleware/auth.go) 的占位逻辑；JWT/mTLS 不在本轮实现；
+- 新建/设计独立入站鉴权抽象（包名/位置待实现评审）：`Authenticator` 接口 → Phase 1 `APIKeyAuthenticator`（读取 `X-API-Key`，常量时间比较，不记录明文 Key）；不要绑定旧 [`middleware/auth.go`](../../../internal/app/agent/middleware/auth.go.bak) 的占位逻辑；JWT/mTLS 不在本轮实现；
 - `internal/app/agent/router/router_manager.go`、`task_routes.go`：将入站鉴权挂到 Task 路由组（需要调整 setup 函数签名/中间件注入），健康检查保持公开，确保 `skip_paths` 不会跳过 Task 路径；旧 `AuthConfig`/`AuthMiddleware` 引用已在 2027-01-02 清理（旧文件备份为 `auth.go.bak`，不参与编译）；
 - `internal/config`、`configs/config.yaml`：新增独立入站鉴权配置（字段名待定；不复用注册 token）；无配置时的行为按 §7 待确认项执行（建议 503 + 启动告警）；
 - 测试：`X-API-Key` 缺 Key/错 Key/正确 Key/未配置/错误方式；JWT/Authorization 入口不生效；Key 不泄露到日志。
@@ -373,7 +376,7 @@ inbound_auth:
   - [`internal/app/agent/router/task_routes.go`](../../../internal/app/agent/router/task_routes.go)
   - [`internal/handler/task/agent_task.go`](../../../internal/handler/task/agent_task.go)
   - [`internal/service/task/agent_task.go`](../../../internal/service/task/agent_task.go)
-  - [`internal/app/agent/middleware/auth.go`](../../../internal/app/agent/middleware/auth.go)
+  - [`internal/app/agent/middleware/auth.go`](../../../internal/app/agent/middleware/auth.go.bak)
   - [`internal/app/agent/router/router_manager.go`](../../../internal/app/agent/router/router_manager.go)
   - [`internal/app/agent/app.go`](../../../internal/app/agent/app.go)
   - [`internal/model/base/response.go`](../../../internal/model/base/response.go)
@@ -388,15 +391,15 @@ inbound_auth:
 
 ### 9.1 已完成
 
-- 配置：`ServerConfig.AdvertiseHost`（`server.advertise_host`）、顶层 `inbound_auth` 配置结构（mode/header/keys/scopes/whitelist_ips/skip_paths）及 `configs/config.yaml` 示例；
+- 配置：`ServerConfig.AdvertiseHost`（`server.advertise_host`）、入站鉴权配置结构（mode/header/keys/scopes/whitelist_ips/skip_paths；2027-01-02 配置整理后位于 `middleware.inbound_auth`）及 `configs/config.yaml` 示例；
 - 鉴权：新增 `internal/app/agent/auth`（`Authenticator`、`APIKeyAuthenticator`、`task:read`/`task:control` scope）；Key 以 SHA-256 摘要内存保存、常量时间比较；仅读取 `X-API-Key`（Header 可配置，默认 `X-API-Key`，不提供 Authorization/JWT 入口）；
 - 中间件：新增 `internal/app/agent/middleware/inbound_auth.go`；未配置/非法配置 → 503 + “未配置入站鉴权” + 启动告警；缺/错 Key → 401；scope 不足 → 403；IP 白名单支持单 IP/CIDR/IPv6 且使用 TCP 对端地址（不信任 X-Forwarded-For）；SkipPaths 精确/目录段匹配且 Task 路由不可被跳过；
-- 路由：`router_manager.go`、`setup/server.go` 接入 `inbound_auth`；`task_routes.go` 全部挂入站鉴权并区分 read/control scope；旧 `middleware.auth` 已停用（文件备份为 `auth.go.bak`）；
+- 路由：`router_manager.go`、`setup/server.go` 接入入站鉴权（配置来源为 `middleware.inbound_auth`）；`task_routes.go` 全部挂入站鉴权并区分 read/control scope；旧 `middleware.auth` 已停用（文件备份为 `auth.go.bak`）；
 - Task API：`list`/`get`/`status` 真实实现（list 支持 status 过滤与分页），`stop`/`cancel` 真实实现（task_id 支持路径参数 `id`/`task_id`、query、JSON body）；其余能力保留路由并返回 501 + “待实现（暂未实现）”；错误码 400/404/409/500；响应统一 `base.APIResponse`；
 - 任务态缓存：`AgentTaskService` 增加有界内存缓存（默认最多 256 条、终态 TTL 1h，不保存结果/日志），记录 running/completed/failed/cancelled、开始/结束时间、错误摘要；`processTask` 与 `StopTask` 同步状态；`cancelled` 不被后续失败回调覆盖；不存在任务返回 `ErrTaskNotFound`，非运行态 stop 返回 `ErrTaskNotRunning`；
 - 可达地址：新增 `resolveAdvertiseHost`，注册 `IPAddress` 使用 `server.advertise_host`；监听 wildcard 且未配置时自动检测本机非回环地址并告警，检测失败拒绝注册；生产环境拒绝回环地址；
 - 测试：新增 auth/middleware/handler/service/router/setup/advertise 单测与 httptest 集成测试；
-- 文档：README 配置说明补充 `server.advertise_host` 与 `inbound_auth`；开发进度 §0.11/§0.13、概要与 Changelog 更新。
+- 文档：README 配置说明补充 `server.advertise_host` 与 `middleware.inbound_auth`；开发进度 §0.11/§0.13、概要与 Changelog 更新。
 
 ### 9.2 本轮明确未做
 
@@ -414,4 +417,15 @@ inbound_auth:
 - `go vet ./internal/app/agent/... ./internal/handler/task/... ./internal/service/task/... ./internal/config/...`：通过
 - `go build ./...`：通过；重建 `bin/neoAgent` 成功
 - HTTP 集成测试覆盖：未配置配置 503 + “未配置入站鉴权”、缺/错 Key 401、monitor 只读 Key 访问 control 403、master Key 访问 control 200、Task 未实现接口 501 + “待实现”。
-- 验收脚本 `scripts/acceptance/test_task_api_auth.sh`（本机/受信环境）：自动准备临时配置与空闲端口，实测 PASS=14 FAIL=0（503/401/403/404/501/200），退出码 0。使用 `NEOAGENT_CONFIG_PATH` 指定临时配置目录（当前 server 的 `--config` 不透传到配置加载器）；不启用 TLS。
+- 验收脚本 `scripts/acceptance/test_task_api_auth.sh`（本机/受信环境）：自动准备临时配置与空闲端口，实测 PASS=14 FAIL=0（503/401/403/404/501/200），退出码 0。首轮使用 `NEOAGENT_CONFIG_PATH` 指定临时配置目录；2027-01-02 配置/CLI 整理后已改为 `--config` 指定临时 `config.yaml`（见 §9.4）；不启用 TLS。
+
+### 9.4 配置结构与 CLI 整理（2027-01-02 后续变更）
+
+- 鉴权配置：由顶层 `inbound_auth` 迁至 `middleware.inbound_auth`；删除顶层字段与旧 `middleware.auth`（`auth_method`/`api_key`/`jwt_secret` 等），路由侧经 `setup/server.go` 映射到 `auth.Config`。
+- 配置加载：统一为 `config.ConfigLoader` 单一路径；`--config <文件路径>` 精确读取、缺失报错不静默回退；默认 `./configs/config.yaml`；`NEOAGENT_CONFIG_PATH` 兼容；删除隐式 `config.<env>.yaml` fallback 与旧 `loadConfigFileAuto`/`loadFromEnv`/旧校验等死代码；`Config.SourceFile` 记录实际加载路径，启动日志打印但不打印密钥。
+- CLI：`--master <完整 URL>` 解析并覆盖 `master.protocol/address/port`（http/https、显式端口、支持 IPv6、拒绝 path/query/fragment/userinfo）；`--token-secret` 映射 `master.token_secret`；移除 `--token`；删除 Root 全局 Viper/重复 `initConfig`；`agent.NewAppWithConfig` 承接已加载并可被 CLI 覆盖的配置。
+- 配置样例：重写 `configs/config.yaml`（只保留当前生效字段并对齐结构；`database`/`executor`/`monitor`/`security`/`plugins`/`scan` 继续保留为未来模块；duration 改为 Go 字符串；默认端口统一 8321/8123；`token_secret` 留空）；清理 `.env.example`；删除空 `configs/配置文件.txt`。
+- 装配：`server.host` 参与监听绑定；`setup/server.go` 完整映射 `middleware.logging/cors/rate_limit`；`setup/client.go` 使用 `net.JoinHostPort` 构造 Master URL。
+- 脚本/文档：验收与一键启动脚本改用 `--config` 并只生成 `middleware.inbound_auth.keys`；README、`docs/api/README.md`、OpenAPI info、开发进度 §0.15 同步。
+- 验证：`go test -count=1 ./internal/config ./internal/app/agent/setup ./cmd/agent` 通过；`go test -race -count=1 ./internal/config ./internal/app/agent/... ./internal/handler/task ./internal/service/task ./cmd/agent` 通过；`go vet`（同受影响包）通过；`go build ./...` 通过；重建 `bin/neoAgent`；验收脚本 `PASS=14 FAIL=0`；一键启动脚本 `/health` 200、带 Key list 200、无 Key 401。全量 `go test ./...` 仍有 3 个与本次无关的既有失败（`docs/references/sbscan/grdp/protocol/{pdu,rfb}` 的 vet 报错、SNMP 时序测试），相关路径本次未改动。
+- 本轮边界：未启用 TLS/mTLS/JWT；未实现未来模块逻辑；未提交（用户未要求提交）。

@@ -16,7 +16,7 @@
 # - 若 bin/neoAgent 不存在或源码比二进制新，会先执行 go build；--rebuild 强制构建。
 #
 # 需要：bash、curl、python3；构建时需要 go。
-# 注意：当前 server 子命令不读取 --config，本脚本通过 NEOAGENT_CONFIG_PATH 指向临时配置目录。
+# 注意：本脚本通过 --config 明确指定临时 config.yaml（不再依赖 NEOAGENT_CONFIG_PATH）。
 #       本轮未启用 TLS，仅限本机/受信网络调试。
 
 set -u
@@ -135,21 +135,37 @@ def set_in_section(section, key, value):
     lines.append(f"{section}:\n  {key}: {value}\n")
 
 
-def remove_section(section):
-    global lines
-    out = []
-    skip = False
-    for line in lines:
-        if re.match(r"^" + re.escape(section) + r":", line):
-            skip = True
+def set_inbound_auth_keys(blocks):
+    in_middleware = False
+    in_auth = False
+    for i, line in enumerate(lines):
+        if re.match(r"^middleware:\s*$", line):
+            in_middleware = True
             continue
-        if skip:
-            if re.match(r"^[A-Za-z0-9_]+:", line):
-                skip = False
-            else:
-                continue
-        out.append(line)
-    lines = out
+        if in_middleware and line.strip() and not line.lstrip().startswith("#") and not line[0].isspace():
+            break
+        if in_middleware and re.match(r"^\s+inbound_auth:\s*$", line):
+            in_auth = True
+            continue
+        if in_auth:
+            m = re.match(r"^(\s+)keys:\s*", line)
+            if m:
+                key_indent = len(m.group(1))
+                j = i + 1
+                while j < len(lines):
+                    nxt = lines[j]
+                    if nxt.strip() == "" or nxt.lstrip().startswith("#"):
+                        j += 1
+                        continue
+                    if len(nxt) - len(nxt.lstrip()) <= key_indent:
+                        break
+                    j += 1
+                lines[i:j] = blocks
+                return
+            if line.strip() and not line.lstrip().startswith("#"):
+                if len(line) - len(line.lstrip()) <= 2:
+                    break
+    raise SystemExit("middleware.inbound_auth.keys not found in sample config")
 
 
 set_in_section("server", "host", '"127.0.0.1"')
@@ -157,17 +173,12 @@ set_in_section("server", "advertise_host", '"127.0.0.1"')
 set_in_section("server", "port", port)
 set_in_section("agent", "auto_register", "false")
 set_in_section("log", "output", '"stdout"')
-remove_section("inbound_auth")
-lines.append("\n")
-lines.append("inbound_auth:\n")
-lines.append('  mode: "api_key"\n')
-lines.append('  header: "X-API-Key"\n')
-lines.append("  keys:\n")
-lines.append('    - id: "dev-debug"\n')
-lines.append(f'      key: "{api_key}"\n')
-lines.append('      scopes: ["task:read", "task:control"]\n')
-lines.append("  whitelist_ips: []\n")
-lines.append("  skip_paths: []\n")
+set_inbound_auth_keys([
+    "    keys:\n",
+    '      - id: "dev-debug"\n',
+    f'        key: "{api_key}"\n',
+    '        scopes: ["task:read", "task:control"]\n',
+])
 
 with open(dst, "w", encoding="utf-8") as f:
     f.write("".join(lines))
@@ -186,8 +197,8 @@ echo "==> 启动 Agent ..."
   -u NEOAGENT_SERVER_PORT \
   -u NEOAGENT_SERVER_HOST \
   -u NEOAGENT_SERVER_ADVERTISE_HOST \
-  NEOAGENT_CONFIG_PATH="$TMP_DIR" \
-  "$BIN" server) &
+  -u NEOAGENT_CONFIG_PATH \
+  "$BIN" server --config "$TMP_DIR/config.yaml") &
 AGENT_PID=$!
 
 READY=0

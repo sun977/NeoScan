@@ -7,9 +7,9 @@ info:
 
     **鉴权**
     - 使用独立入站 API Key：请求头 `X-API-Key`（原始值，无 `Bearer ` 前缀）。
-    - 不复用 Agent→Master 的注册 token；当前不支持 JWT/mTLS。
+    - 不复用 `master.token_secret`（Agent→Master 注册密钥）；当前不支持 JWT/mTLS。
     - 所需 scope：只读接口 `task:read`；控制接口 `task:control`。
-    - 未配置 `inbound_auth` 时返回 HTTP 503（message: 未配置入站鉴权）。
+    - 未配置 `middleware.inbound_auth` 时返回 HTTP 503（message: 未配置入站鉴权）。
 
     **当前实现状态**
     - 真实实现：`GET /api/v1/task/list`、`GET /api/v1/task/{id}`、`GET /api/v1/task/{id}/status`、`POST /api/v1/task/stop`、`POST /api/v1/task/cancel`。

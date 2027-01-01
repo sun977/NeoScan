@@ -71,7 +71,7 @@ neoAgent/
 
 ### 环境要求
 
-- Go 1.22+
+- Go 1.25+
 - Docker & Docker Compose (可选)
 - Redis 6.0+ (开发环境可选)
 
@@ -88,22 +88,28 @@ cd NeoScan/neoAgent
 make deps
 ```
 
-3. **配置环境**
+3. **准备配置**
 ```bash
-# 复制环境变量配置
-cp .env.example .env
-
-# 编辑配置文件
-vim .env
+# 编辑默认配置；本地调试 Task API 时填写 middleware.inbound_auth.keys
+# 真实密钥不要提交到仓库
+vim configs/config.yaml
 ```
 
-4. **运行开发环境**
+4. **构建并启动**
 ```bash
-# 使用 Air 热重载
-make dev
+CGO_ENABLED=0 go build -o bin/neoAgent ./cmd/agent
 
-# 或直接运行
-make run
+# 使用默认配置 ./configs/config.yaml
+./bin/neoAgent server
+
+# 或显式指定配置文件
+./bin/neoAgent server --config /path/to/config.yaml
+```
+
+只调试 Task API 时也可以直接使用一键脚本（临时配置、固定本地调试 Key、不依赖 Master）：
+
+```bash
+./scripts/dev/start_agent_for_postman.sh
 ```
 
 ### Docker 部署
@@ -128,106 +134,172 @@ docker-compose -f docker/docker-compose.yaml ps
 
 ## 配置说明
 
-### 配置文件优先级
-1. 环境变量 (最高优先级)
-2. `.env` 文件
-3. `config.yaml` 文件 (默认配置)
+### 配置文件与优先级
 
-### 核心配置项
+配置文件选择优先级（高 → 低）：
 
-#### 服务器配置
+1. `--config <文件路径>`：精确读取指定文件，文件不存在或读取失败直接报错，不回退；
+2. `NEOAGENT_CONFIG_PATH=<目录>`：兼容现有脚本，固定读取目录内 `config.yaml`；
+3. 默认：`./configs/config.yaml`。
+
+默认不再隐式尝试 `config.<环境>.yaml`；环境专用配置文件请通过 `--config` 显式指定。
+
+配置值覆盖优先级（高 → 低）：
+
+1. CLI：`--master`、`--token-secret`
+2. 环境变量：`NEOAGENT_*`
+3. 选中的配置文件
+4. 内置默认值
+
+启动成功后日志会打印实际加载的配置路径（`Loaded config: ...`），不会打印 token 或 API Key。
+
+### server 子命令与 CLI 参数
+
+```bash
+# 默认读取 ./configs/config.yaml
+./bin/neoAgent server
+
+# 显式指定配置文件（--config 是文件路径）
+./bin/neoAgent server --config /tmp/neoagent-debug/config.yaml
+
+# 用完整 URL 覆盖 Master 的 protocol/address/port
+./bin/neoAgent server --master http://10.0.0.1:8123
+
+# 覆盖 Agent→Master 注册密钥（对应 master.token_secret）
+./bin/neoAgent server \
+  --master https://master.example.com:8443 \
+  --token-secret "$MASTER_TOKEN_SECRET"
+```
+
+| 参数 | 作用 |
+|---|---|
+| `--config <file>` | 选择配置文件（文件路径）；不存在即报错 |
+| `--master <url>` | 一次覆盖 `master.protocol/address/port`；仅支持 `http://` / `https://`，必须显式端口，拒绝 path/query/fragment/userinfo；支持 IPv6，如 `http://[::1]:8123` |
+| `--token-secret <secret>` | 映射到 `master.token_secret` 的 Agent→Master 全局注册密钥 |
+
+注意：
+
+- 旧 `--token` 已移除，不保留别名；它原先写入的 `auth.token` 字段也不存在。
+- `--token-secret` 是 **Agent→Master 注册密钥**，不是 Task API 入站 `X-API-Key`，也不是注册成功后 Master 返回的 Agent token。
+- CLI 参数会出现在 shell history 和进程命令行；生产优先使用配置文件或环境变量。
+- `--master` 的 `https://` 只覆盖协议，不自动生成证书；TLS 证书仍读 `master.tls`（当前 HTTPS/TLS 未实际启用）。
+
+默认配置样例见 [`configs/config.yaml`](configs/config.yaml)。
+
+### 核心配置项（当前生效）
+
 ```yaml
+app:
+  environment: "development"
+  debug: false
+
 server:
-  host: "0.0.0.0"          # 监听地址
-  advertise_host: ""       # 对外可达地址：Master 访问 Agent 时使用（IP/域名，不含端口）；与监听地址分离
-  port: 8081               # HTTP端口
-  grpc_port: 9091          # gRPC端口
-  mode: "release"          # 运行模式: debug/release
-```
+  host: "0.0.0.0"              # HTTP 监听地址
+  advertise_host: ""           # 注册上报给 Master 的可达地址（不含端口）
+  port: 8321
+  read_timeout: "30s"          # 统一使用 Go duration 字符串，不要写裸数字
+  write_timeout: "30s"
+  idle_timeout: "60s"
+  max_header_bytes: 1048576
 
-> `server.advertise_host` 新增：注册时上报给 Master 的 `IPAddress` 使用该值，不再直接使用 `server.host`（默认 `0.0.0.0` 不可作为回调地址）。未配置且监听为 `0.0.0.0`/`::` 时会自动检测本机地址并告警；检测失败则拒绝注册。生产环境不允许上报回环地址。
-
-#### Agent 入站 Task API 鉴权（`inbound_auth`）
-
-Task API 是 Agent 提供给 Master/运维的入站接口（查询任务状态、stop/cancel 等），**使用独立的入站 API Key**，不复用 Agent→Master 的注册 token。
-
-```yaml
-inbound_auth:
-  mode: "api_key"              # 当前仅支持 api_key
-  header: "X-API-Key"          # 请求头：原始 Key，无 Bearer 前缀
-  keys:
-    - id: "master"
-      key: "<独立随机密钥，勿提交真实值>"
-      scopes: ["task:read", "task:control"]   # Master：读 + 控制（控制仅支持 stop/cancel）
-    # 未来只读监控/运维可增加：scopes: ["task:read"]
-  whitelist_ips: []            # 可选：单 IP / CIDR / IPv6；为空表示不按来源 IP 限制
-  skip_paths: []               # 可选：仅用于非受保护路径；Task 路由不会被跳过
-```
-
-- 未配置 `keys`（或配置非法）时：Task API 统一返回 `503` 并提示“未配置入站鉴权”，启动日志告警；不会匿名放行。
-- 请求鉴权失败返回 `401`；缺少所需 scope 返回 `403`。
-- 所有请求只通过 `X-API-Key`（可按配置修改 Header 名称）传递 Key，不使用 `Authorization`/JWT；Key 不写日志。
-- 旧 `middleware.auth` 配置已停用，不再用于鉴权（旧实现备份在 `internal/app/agent/middleware/auth.go.bak`）。
-- 当前无 CA，不做 mTLS；TLS 可后置，但在未启用 TLS 期间 Task API 只应部署在受信管理网络，正式上线前必须启用 HTTPS。
-- `result` / `logs` / `progress` 等未实现能力返回 `501` 并标注“待实现”；详见 `docs/核心设计/与Master通信规范/Agent任务状态API与入站鉴权实施计划.md`。
-
-#### Master连接配置
-```yaml
 master:
-  host: "localhost"        # Master地址
-  port: 9090              # Master gRPC端口
-  tls_enabled: false      # 是否启用TLS
-  cert_file: ""           # 证书文件路径
-```
+  address: "localhost"
+  port: 8123
+  protocol: "http"
+  connect_timeout: "10s"
+  request_timeout: "30s"
+  token_secret: ""             # 仅注册密钥；勿提交真实值
 
-#### Agent配置
-```yaml
 agent:
-  id: ""                  # Agent ID (自动生成)
-  name: "neoagent-001"    # Agent名称
-  region: "default"       # 所属区域
-  tags: ["scanner"]       # 标签
+  id: "neoagent-001"
+  name: "neoagent"
+  type: "scanner"
+  max_concurrent_tasks: 10
+  task_timeout: "30m"
+  auto_register: true
+
+middleware:
+  # inbound_auth / logging / cors / rate_limit，见下文
 ```
 
-#### 扫描工具配置
+要点：
+
+- 默认端口统一为 Agent `8321`、Master `8123`；
+- `server.host` 参与实际 HTTP 绑定（`host:port`）；`server.advertise_host` 只用于上报 Master 的回调地址，两者不要混用；
+- 监听 wildcard（`0.0.0.0` / `::`）且未配置 `advertise_host` 时会自动检测本机地址并告警，检测失败或生产环境使用回环地址会拒绝注册；
+- `server.tls`、`master.tls` 结构保留，但 TLS 当前尚未启用，只应在受信管理网络使用；
+- `database`、`executor`、`monitor`、`security`、`plugins`、`scan` 为**未来规划模块**，配置结构与样例已保留对齐，但当前 Agent 尚未接入其运行逻辑。
+
+### Agent 入站 Task API 鉴权（`middleware.inbound_auth`）
+
+Task API 是 Agent 提供给 Master/运维的入站接口（查询任务状态、stop/cancel 等），使用独立的入站 API Key，不复用 Agent→Master 的注册 token。
+
 ```yaml
-executors:
-  nmap:
-    path: "/usr/bin/nmap"
-    timeout: 300
-    max_concurrent: 5
-  nuclei:
-    path: "/usr/bin/nuclei"
-    templates_dir: "/opt/nuclei-templates"
-    timeout: 600
+middleware:
+  inbound_auth:
+    mode: "api_key"              # 当前仅支持 api_key
+    header: "X-API-Key"          # 原始 Key，无 Bearer 前缀
+    keys:
+      - id: "master"
+        key: "<独立随机密钥，勿提交真实值>"
+        scopes: ["task:read", "task:control"]   # 控制仅支持 stop/cancel
+      # 只读监控/运维可增加：scopes: ["task:read"]
+    whitelist_ips: []            # 可选：单 IP / CIDR / IPv6；为空不按来源 IP 限制
+    skip_paths: []               # 仅用于非受保护路径；Task 路由不会被跳过
 ```
+
+- 旧 `middleware.auth` 整段废弃，顶层 `inbound_auth` 已移除；鉴权只配置在 `middleware.inbound_auth`；
+- 未配置 `keys`（或配置非法）时：Task API 统一返回 `503` 并提示“未配置入站鉴权”，启动日志告警；不会匿名放行；
+- 鉴权失败返回 `401`；缺少所需 scope 返回 `403`；
+- 只通过配置的 Header（默认 `X-API-Key`）传递 Key，不使用 `Authorization`/JWT；Key 不写日志；
+- 当前未启用 TLS/mTLS，正式上线前必须启用 HTTPS（Agent 原生 HTTPS 或受信反代终止 TLS）；
+- `result` / `logs` / `progress` 等未实现能力返回 `501` 并标注“待实现”；详见 [`docs/api/README.md`](docs/api/README.md) 和 [`Agent任务状态API与入站鉴权实施计划.md`](docs/核心设计/与Master通信规范/Agent任务状态API与入站鉴权实施计划.md)。
 
 ### 环境变量配置
 
-关键环境变量：
+`server` 子命令显式绑定的常用环境变量：
+
 ```bash
-# 基础配置
-NEOSCAN_ENV=production
-NEOSCAN_LOG_LEVEL=info
+# 选择配置目录（优先级低于 --config，高于默认 ./configs/config.yaml）
+NEOAGENT_CONFIG_PATH=/tmp/neoagent-debug
 
-# Master连接
-NEOSCAN_MASTER_HOST=master.example.com
-NEOSCAN_MASTER_PORT=9090
-NEOSCAN_MASTER_TLS_ENABLED=true
+# 应用 / 服务 / 日志
+NEOAGENT_APP_NAME=neoagent
+NEOAGENT_APP_VERSION=1.0.0
+NEOAGENT_APP_ENVIRONMENT=production
+NEOAGENT_APP_DEBUG=false
+NEOAGENT_APP_TIMEZONE=Asia/Shanghai
+NEOAGENT_SERVER_HOST=127.0.0.1
+NEOAGENT_SERVER_ADVERTISE_HOST=agent.example.com
+NEOAGENT_SERVER_PORT=8321
+NEOAGENT_LOG_LEVEL=info
+NEOAGENT_LOG_FILE_PATH=./logs/agent.log
 
-# Agent配置
-NEOSCAN_AGENT_NAME=agent-prod-001
-NEOSCAN_AGENT_REGION=us-east-1
+# Master 连接（令牌对应 master.token_secret）
+NEOAGENT_MASTER_ADDRESS=master.example.com
+NEOAGENT_MASTER_PORT=8123
+NEOAGENT_MASTER_PROTOCOL=http
+NEOAGENT_MASTER_TOKEN_SECRET=
 
-# 数据库
-NEOSCAN_DB_TYPE=sqlite
-NEOSCAN_DB_PATH=./data/agent.db
+# Agent
+NEOAGENT_AGENT_ID=neoagent-001
+NEOAGENT_AGENT_NAME=neoagent
+NEOAGENT_AGENT_WORK_DIR=./work
 
-# Redis
-NEOSCAN_REDIS_HOST=redis
-NEOSCAN_REDIS_PORT=6379
-NEOSCAN_REDIS_PASSWORD=your_password
+# 未来模块 database（当前未接入）
+NEOAGENT_DB_TYPE=sqlite
+NEOAGENT_DB_HOST=localhost
+NEOAGENT_DB_PORT=3306
+NEOAGENT_DB_USERNAME=
+NEOAGENT_DB_PASSWORD=
+NEOAGENT_DB_DATABASE=./data/agent.db
 ```
+
+说明：
+
+- 以上为当前显式绑定项（见 [`internal/config/loader.go`](internal/config/loader.go)）；其余字段请写入配置文件，避免“设置了环境变量但没人读”；
+- 环境变量属于进程环境，仓库不要求也不自动读取 `.env` 文件；
+- 不要把真实 `NEOAGENT_MASTER_TOKEN_SECRET`、API Key 提交到仓库或终端历史。
 
 ## 扫描模块
 
@@ -361,7 +433,7 @@ NEOAGENT_BIN=/path/to/neoAgent ./scripts/acceptance/test_task_api_auth.sh
 - 逐步打印测试目的、预期状态码、实际请求（方法/URL/请求头/请求体）与实际响应（状态码/响应体）；脚本中的测试 API Key 以脱敏形式展示；
 - 退出时停止 Agent 进程、清理临时文件。
 
-说明：脚本通过 `NEOAGENT_CONFIG_PATH`（指向临时配置目录）让 server 读取临时 `config.yaml`；当前 server 子命令的 `--config` 参数不会透传到配置加载器。脚本不启用 TLS，仅用于受信环境/本机验收。
+说明：脚本通过 `--config` 将 server 指向临时 `config.yaml`，不修改仓库默认配置；脚本不启用 TLS，仅用于受信环境/本机验收。
 
 ### 一键启动本地调试 Agent（Postman 用）
 
@@ -386,7 +458,7 @@ PORT=8322 ./scripts/dev/start_agent_for_postman.sh
 
 - OpenAPI 文件：[`docs/api/AgentTaskAPI.openapi.yaml`](docs/api/AgentTaskAPI.openapi.yaml)（OpenAPI 3.0.3，覆盖 19 个 Task/Health 路径）
 - Postman：`Import` → 选择该 YAML → 导入后可看到 `Task Read`、`Task Control`、`Task Unimplemented`、`Health` 分组；
-- 设置鉴权：在 collection/request 的 Authorization 中选择 API Key，Key 填 `X-API-Key`，Value 填 Agent 配置里 `inbound_auth.keys` 的密钥；只读 Key 使用 `task:read`，Master 控制 Key 使用 `task:read` + `task:control`；
+- 设置鉴权：在 collection/request 的 Authorization 中选择 API Key，Key 填 `X-API-Key`，Value 填 Agent 配置里 `middleware.inbound_auth.keys` 的密钥；只读 Key 使用 `task:read`，Master 控制 Key 使用 `task:read` + `task:control`；
 - 默认 Server URL 为 `http://127.0.0.1:8321`，按实际 Agent 地址/端口修改；
 - 未实现接口按文档返回 `501`，`result`/`logs`/`progress` 同样为 `501`；未配置入站鉴权返回 `503`；
 - 本阶段未启用 TLS，请在受信环境/本机使用。

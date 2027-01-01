@@ -9,7 +9,7 @@
 #
 # 说明：
 # - 自动创建临时配置、临时监听端口、临时运行目录；退出时清理 Agent 进程和临时文件；
-# - 使用 NEOAGENT_CONFIG_PATH 指向临时配置目录（当前 server 子命令不直接使用 --config 文件）；
+# - 使用 --config 指向临时 config.yaml（NEOAGENT_CONFIG_PATH 仍作为兼容入口）；
 # - 临时配置里会禁用 agent.auto_register，不依赖 Master/MySQL/Redis；
 # - 只做本地 HTTP 验收；不启用 TLS，仅用于受信环境；
 # - 若 bin/neoAgent 不存在、源码比二进制新，或传入 --rebuild，会先执行 go build。
@@ -137,21 +137,37 @@ def set_in_section(section, key, value):
     lines.append(f"{section}:\n  {key}: {value}\n")
 
 
-def remove_section(section):
-    global lines
-    out = []
-    skip = False
-    for line in lines:
-        if re.match(r"^" + re.escape(section) + r":", line):
-            skip = True
+def set_inbound_auth_keys(blocks):
+    in_middleware = False
+    in_auth = False
+    for i, line in enumerate(lines):
+        if re.match(r"^middleware:\s*$", line):
+            in_middleware = True
             continue
-        if skip:
-            if re.match(r"^[A-Za-z0-9_]+:", line):
-                skip = False
-            else:
-                continue
-        out.append(line)
-    lines = out
+        if in_middleware and line.strip() and not line.lstrip().startswith("#") and not line[0].isspace():
+            break
+        if in_middleware and re.match(r"^\s+inbound_auth:\s*$", line):
+            in_auth = True
+            continue
+        if in_auth:
+            m = re.match(r"^(\s+)keys:\s*", line)
+            if m:
+                key_indent = len(m.group(1))
+                j = i + 1
+                while j < len(lines):
+                    nxt = lines[j]
+                    if nxt.strip() == "" or nxt.lstrip().startswith("#"):
+                        j += 1
+                        continue
+                    if len(nxt) - len(nxt.lstrip()) <= key_indent:
+                        break
+                    j += 1
+                lines[i:j] = blocks
+                return
+            if line.strip() and not line.lstrip().startswith("#"):
+                if len(line) - len(line.lstrip()) <= 2:
+                    break
+    raise SystemExit("middleware.inbound_auth.keys not found in sample config")
 
 
 set_in_section("server", "host", '"127.0.0.1"')
@@ -160,21 +176,18 @@ set_in_section("server", "port", port)
 set_in_section("agent", "auto_register", "false")
 set_in_section("log", "output", '"stdout"')
 
-remove_section("inbound_auth")
+auth_keys = ["    keys: []\n"]
 if with_auth:
-    lines.append("\n")
-    lines.append("inbound_auth:\n")
-    lines.append('  mode: "api_key"\n')
-    lines.append('  header: "X-API-Key"\n')
-    lines.append("  keys:\n")
-    lines.append('    - id: "master"\n')
-    lines.append(f'      key: "{master_key}"\n')
-    lines.append('      scopes: ["task:read", "task:control"]\n')
-    lines.append('    - id: "monitor"\n')
-    lines.append(f'      key: "{monitor_key}"\n')
-    lines.append('      scopes: ["task:read"]\n')
-    lines.append("  whitelist_ips: []\n")
-    lines.append("  skip_paths: []\n")
+    auth_keys = [
+        "    keys:\n",
+        '      - id: "master"\n',
+        f'        key: "{master_key}"\n',
+        '        scopes: ["task:read", "task:control"]\n',
+        '      - id: "monitor"\n',
+        f'        key: "{monitor_key}"\n',
+        '        scopes: ["task:read"]\n',
+    ]
+set_inbound_auth_keys(auth_keys)
 
 with open(dst, "w", encoding="utf-8") as f:
     f.write("".join(lines))
@@ -193,8 +206,8 @@ start_agent() {
     -u NEOAGENT_SERVER_PORT \
     -u NEOAGENT_SERVER_HOST \
     -u NEOAGENT_SERVER_ADVERTISE_HOST \
-    NEOAGENT_CONFIG_PATH="$cfg_dir" \
-    "$BIN" server) >"$log_file" 2>&1 &
+    -u NEOAGENT_CONFIG_PATH \
+    "$BIN" server --config "$cfg_dir/config.yaml") >"$log_file" 2>&1 &
   AGENT_PID=$!
 
   local url="http://127.0.0.1:$port/health"

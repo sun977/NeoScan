@@ -1,7 +1,16 @@
 # NeoAgent 配置文件
 # @author: sun977
 # @date: 2025.10.21
-# @description: Agent端默认配置文件
+# @description: Agent 端默认配置样例
+#
+# 配置加载优先级（从高到低）：
+#   配置文件：--config <文件路径> > NEOAGENT_CONFIG_PATH=<目录> > ./configs/config.yaml
+#   配置值：  CLI（--master / --token-secret） > NEOAGENT_* 环境变量 > 配置文件 > 内置默认值
+#
+# 说明：
+#   - database / executor / monitor / security / plugins / scan 为未来规划模块，
+#     当前 Agent 尚未接入其运行逻辑；这里保留并与 Go 配置结构对齐，避免 YAML 写了却解析不到。
+#   - 请勿在仓库中填写真实密钥或生产凭据；密钥请通过未提交的配置文件、环境变量或 CLI 注入。
 
 # 应用配置
 app:
@@ -9,32 +18,32 @@ app:
   version: "1.0.0"
   environment: "development"
   debug: false
+  timezone: "Asia/Shanghai"
 
-# 服务器配置 Master 端口 8123 Agent 端口 8321
+# 服务器配置（Agent 默认端口 8321，Master 默认端口 8123）
 server:
-  host: "0.0.0.0"
-  # 对外可达地址（Master 访问 Agent 用；监听地址与上报地址分离）
-  advertise_host: ""
+  host: "0.0.0.0"              # HTTP 监听地址；0.0.0.0 / :: 表示全部网卡
+  advertise_host: ""           # 对外可达地址（Master 访问 Agent 用）；与监听地址分离
   port: 8321
   api_version: "v1"
   prefix: "/api"
-  debug: false
-  enable_middleware: true
-  read_timeout: 30
-  write_timeout: 30
-  idle_timeout: 60
-  max_header_bytes: 1048576  # 1MB
+  read_timeout: "30s"
+  write_timeout: "30s"
+  idle_timeout: "60s"
+  max_header_bytes: 1048576    # 1MB
+  # 预留：TLS 当前尚未在 Agent HTTP 服务中启用
   tls:
     enabled: false
     cert_file: ""
     key_file: ""
     ca_file: ""
+    skip_verify: false
 
 # 日志配置
 log:
   level: "info"
   format: "json"
-  output: "file"
+  output: "file"               # stdout / file / both
   file_path: "logs/agent.log"
   max_size: 100
   max_backups: 10
@@ -42,14 +51,17 @@ log:
   compress: true
   caller: true
 
-# 数据库配置
+# ===== 未来模块：数据库配置（当前 Agent 未接入数据库） =====
 database:
-  type: "sqlite"
+  type: "sqlite"               # mysql / postgres / sqlite
   host: "localhost"
   port: 3306
   username: ""
   password: ""
   database: "data/agent.db"
+  charset: "utf8mb4"
+  parse_time: true
+  loc: "Local"
   dsn: "data/agent.db"
   max_open_conns: 100
   max_idle_conns: 10
@@ -58,17 +70,18 @@ database:
   log_level: "warn"
   slow_threshold: "200ms"
 
-# Master连接配置
+# Master 连接配置
 master:
   address: "localhost"
   port: 8123
-  protocol: "http"
+  protocol: "http"             # http / https
   connect_timeout: "10s"
   request_timeout: "30s"
   heartbeat_interval: "30s"
   reconnect_interval: "5s"
   max_reconnect_attempts: 10
-  token_secret: "your-agent-token-secret-here"
+  token_secret: ""             # Agent→Master 注册密钥；不是 Task API 的 X-API-Key，切勿提交真实值
+  # 预留：对应的 TLS 配置
   tls:
     enabled: false
     cert_file: ""
@@ -76,65 +89,60 @@ master:
     ca_file: ""
     skip_verify: false
 
-# Agent配置
+# Agent 配置
 agent:
-  id: "neoagent-001"  # Agent唯一标识
+  id: "neoagent-001"
   name: "neoagent"
   version: "1.0.0"
   type: "scanner"
+  tags: []
   work_dir: "./work"
   temp_dir: "./temp"
   log_dir: "./logs"
   data_dir: "./data"
   max_concurrent_tasks: 10
   task_timeout: "30m"
+  auto_register: true          # 仅本地调试 Task API 时可设为 false，避免后台连接 Master
+  # 预留：资源配额描述，当前未生效
   resources:
-    cpu_limit: 80
-    memory_limit: 1024
-    disk_limit: 10240
-
-# Agent 入站 API 鉴权（Task API 等；独立于 Agent→Master 注册 token）
-# 不配置 keys 时 Task API 返回 503（提示未配置入站鉴权），不会匿名放行
-inbound_auth:
-  mode: "api_key"              # 当前仅支持 api_key
-  header: "X-API-Key"          # 只支持单一 Header 入口，默认 X-API-Key
-  keys: []                     # 示例：- id: master / key: "<随机密钥>" / scopes: ["task:read","task:control"]
-  whitelist_ips: []            # 支持单 IP / CIDR / IPv6；为空表示不按来源 IP 限制
-  skip_paths: []               # 仅安全匹配非 Task 路径；Task API 不会被跳过
+    cpu: "80%"
+    memory: "2Gi"
+    disk: "20Gi"
 
 # 中间件配置
 middleware:
-  # 认证中间件（历史配置，已停用；Task API 入站鉴权见顶层 inbound_auth）
-  auth:
-    auth_method: "none"
-    api_key: ""
-    api_key_header: "X-API-Key"
-    jwt_secret: ""
-    whitelist_ips: []
-    skip_paths:
-      - "/api/v1/health"
-      - "/api/v1/metrics"
+  # Agent 入站 API（Task API 等）独立鉴权；原 middleware.auth 已废弃
+  # 不配置 keys 时 Task API 返回 503（提示未配置入站鉴权），不会匿名放行
+  inbound_auth:
+    mode: "api_key"            # 当前仅支持 api_key
+    header: "X-API-Key"        # 只支持单一 Header 入口，默认 X-API-Key
+    keys: []                   # 示例（勿提交真实密钥）：
+                               # - id: "master"
+                               #   key: "<随机密钥>"
+                               #   scopes: ["task:read", "task:control"]
+    whitelist_ips: []          # 支持单 IP / CIDR / IPv6；为空表示不按来源 IP 限制
+    skip_paths: []             # 仅安全匹配非 Task 路径；Task API 不会被跳过
 
   # 日志中间件
   logging:
     enable_request_log: true
-    enable_response_log: true
+    enable_response_log: false
     log_request_body: false
     log_response_body: false
     slow_request_threshold: "1s"
-    skip_paths:
-      - "/api/v1/health"
-      - "/api/v1/metrics"
     max_request_body_size: 1024
     max_response_body_size: 1024
+    skip_paths:
+      - "/health"
+      - "/ping"
 
-  # CORS中间件
+  # CORS 中间件
   cors:
     enabled: true
     allow_all_origins: true
     allow_origins: []
-    allow_methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS","PATCH"]
-    allow_headers: ["Origin","Content-Type","Accept","Authorization","X-Requested-With"]
+    allow_methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]
+    allow_headers: ["Origin", "Content-Type", "Accept", "Authorization", "X-Requested-With", "X-API-Key"]
     expose_headers: []
     allow_credentials: false
     max_age: "12h"
@@ -144,16 +152,16 @@ middleware:
     enabled: false
     requests_per_second: 100
     burst_size: 200
-    strategy: "token_bucket"
+    strategy: "token_bucket"   # token_bucket / sliding_window / fixed_window
     window_size: "1m"
     status_code: 429
     message: "Rate limit exceeded"
     skip_paths:
-      - "/api/v1/health"
-      - "/api/v1/metrics"
+      - "/health"
+      - "/ping"
     skip_ips: []
 
-# 执行器配置
+# ===== 未来模块：执行器配置（当前未接入） =====
 executor:
   types:
     - "system"
@@ -161,50 +169,52 @@ executor:
     - "nuclei"
     - "masscan"
   default: "system"
+  configs: {}
+  resource_limits:
+    cpu: 0
+    memory: 0
+    disk: 0
+    network: 0
+    processes: 0
+    file_descriptors: 0
+  tool_paths: {}
 
-# 监控配置
+# ===== 未来模块：监控配置（当前未接入） =====
 monitor:
+  enabled: false
   interval: "30s"
+  collectors: []
+  alert_rules: []              # 示例：name / metric / condition / threshold / duration / severity / message
   retention_period: "24h"
-  alerts:
-    - name: "disk_space_low"
-      metric: "disk_usage"
-      condition: ">"
-      threshold: 85.0
-      duration: "1m"
-      severity: "warning"
-      message: "Disk space is low"
 
-# 安全配置
+# ===== 未来模块：安全配置（当前未接入；入站 Task API 鉴权见 middleware.inbound_auth） =====
 security:
-  api_key: ""  # 从环境变量 AGENT_API_KEY 获取
-  jwt_secret: ""  # 从环境变量 JWT_SECRET 获取
+  api_key: ""
+  jwt_secret: ""
   jwt_expiration: "24h"
-  encryption_key: ""  # 从环境变量 ENCRYPTION_KEY 获取
+  encryption_key: ""
   ip_whitelist: []
   enable_ip_whitelist: false
 
-# ---------- 其他配置 ----------
-# 插件模块配置
+# ===== 未来模块：插件配置（当前未接入） =====
 plugins:
-  enabled: true
+  enabled: false
   path: "./plugins"
-  auto_load: true
+  auto_load: false
   max_concurrent: 5
 
-# Scan模块配置(需要包含各个扫描子模块的配置，如资产扫描、漏洞扫描、端口扫描等)
+# ===== 未来模块：Scan 配置（当前未接入） =====
 scan:
-  enabled: true
+  enabled: false
   asset_scan:
-    enabled: true
+    enabled: false
     interval: "12h"
     targets: []
   vulnerability_scan:
-    enabled: true
+    enabled: false
     interval: "24h"
     targets: []
   port_scan:
-    enabled: true
+    enabled: false
     interval: "4h"
     targets: []
-
